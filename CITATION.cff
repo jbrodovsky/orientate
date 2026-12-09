@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata from this file."
+type: software
+title: orientate
+abstract: >-
+  Embedded GNC guidance in Rust, written the way the math is written: waypoint sequencing, path
+  following, proportional navigation and trajectory generation that turn a mission into
+  setpoints, in one no_std, allocation-free, panic-free API.
+authors:
+  - family-names: Brodovsky
+    given-names: James
+    orcid: "https://orcid.org/0000-0002-1371-9044"
+repository-code: "https://github.com/jbrodovsky/orientate"
+url: "https://github.com/jbrodovsky/orientate"
+license:
+  - MIT
+  - Apache-2.0
+version: 0.0.1
+keywords:
+  - gnc guidance
+  - path following
+  - proportional navigation
+  - guidance navigation and control
+  - rust
+  - no_std
+  - embedded

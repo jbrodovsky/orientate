@@ -1,0 +1,17 @@
+[package]
+name = "orientate-sim"
+description = "Desktop guidance simulation for orientate: vehicles, missions, wind and current, and tracking metrics."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+# Never published: simulation dependencies stay out of the core crate's tree.
+publish = false
+
+[dependencies]
+orientate = { path = "../orientate" }
+
+[lints]
+workspace = true

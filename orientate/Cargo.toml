@@ -1,0 +1,28 @@
+[package]
+name = "orientate"
+description = "Embedded GNC guidance and path following in Rust: waypoints, LOS, pure pursuit, proportional navigation."
+readme = "../README.md"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+categories.workspace = true
+keywords.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["std"]
+# `std` support for desktop use. Empty until the first guidance law lands; it exists now so
+# downstream feature selections never break. There is no `alloc` feature: the core never
+# allocates, and missions and trajectories use fixed-capacity storage.
+std = []
+# Float math for `no_std` targets.
+libm = []
+
+[lints]
+workspace = true
+
+# docs.rs runs rustdoc from the package directory.
+[package.metadata.docs.rs]
+rustdoc-args = ["--html-in-header", "katex-header.html"]
