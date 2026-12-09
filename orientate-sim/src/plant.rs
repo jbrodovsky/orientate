@@ -1,0 +1,413 @@
+//! Plants: the systems a guidance law steers in closed-loop tests.
+//!
+//! # Examples
+//!
+//! ```
+//! use nalgebra::Vector1;
+//! use orientate::GuidanceError;
+//! use orientate_sim::plant::DoubleIntegrator;
+//!
+//! // Constant acceleration from rest: q = a t^2 / 2.
+//! let mut plant = DoubleIntegrator::new(Vector1::zeros())?;
+//! plant.step(&Vector1::new(2.0), 1.0)?;
+//! assert_eq!(plant.position(), &Vector1::new(1.0));
+//! # Ok::<(), GuidanceError>(())
+//! ```
+
+use nalgebra::{ComplexField, RealField, SVector};
+use orientate::GuidanceError;
+
+/// An $N$-axis double integrator, $\ddot{q} = u$, with optional per-axis saturation.
+///
+/// Each step clamps the commanded acceleration to $|u_j| \le a_{\max}$, integrates the
+/// velocity and clamps it to $|\dot{q}_j| \le v_{\max}$, then integrates the position with the
+/// trapezoidal rule:
+///
+/// ```math
+/// \dot{q}_{k+1} = \operatorname{sat}_{v_{\max}}\left( \dot{q}_k + u_k \Delta t \right),
+/// \qquad
+/// q_{k+1} = q_k + \tfrac{1}{2}\left( \dot{q}_k + \dot{q}_{k+1} \right) \Delta t
+/// ```
+///
+/// Without saturation this is exact for a constant acceleration over the step.
+///
+/// # Examples
+///
+/// ```
+/// use nalgebra::Vector2;
+/// use orientate::GuidanceError;
+/// use orientate_sim::plant::DoubleIntegrator;
+///
+/// let mut plant = DoubleIntegrator::builder(Vector2::zeros()).max_velocity(1.0).build()?;
+/// for _ in 0..100 {
+///     plant.step(&Vector2::new(10.0, 0.0), 0.1)?;
+/// }
+/// assert_eq!(plant.velocity(), &Vector2::new(1.0, 0.0));
+/// # Ok::<(), GuidanceError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DoubleIntegrator<T: RealField + Copy, const N: usize> {
+    position: SVector<T, N>,
+    velocity: SVector<T, N>,
+    max_velocity: Option<T>,
+    max_acceleration: Option<T>,
+}
+
+impl<T: RealField + Copy, const N: usize> DoubleIntegrator<T, N> {
+    /// Creates a plant at rest with no saturation.
+    ///
+    /// # Arguments
+    ///
+    /// * `position` - The initial configuration $q_0$.
+    ///
+    /// # Returns
+    ///
+    /// The plant, with $\dot{q}_0 = 0$.
+    ///
+    /// # Errors
+    ///
+    /// [`GuidanceError::NonFinite`] if `position` contains a NaN or $\pm\infty$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector3;
+    /// use orientate::GuidanceError;
+    /// use orientate_sim::plant::DoubleIntegrator;
+    ///
+    /// let plant = DoubleIntegrator::new(Vector3::new(1.0, 2.0, 3.0))?;
+    /// assert_eq!(plant.velocity(), &Vector3::zeros());
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub fn new(position: SVector<T, N>) -> Result<Self, GuidanceError> {
+        Self::builder(position).build()
+    }
+
+    /// Starts a builder for a plant with an initial velocity or saturation.
+    ///
+    /// # Arguments
+    ///
+    /// * `position` - The initial configuration $q_0$.
+    ///
+    /// # Returns
+    ///
+    /// A [`DoubleIntegratorBuilder`]; nothing is checked until
+    /// [`DoubleIntegratorBuilder::build`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector1;
+    /// use orientate::GuidanceError;
+    /// use orientate_sim::plant::DoubleIntegrator;
+    ///
+    /// let plant = DoubleIntegrator::builder(Vector1::zeros()).velocity(Vector1::new(2.0)).build()?;
+    /// assert_eq!(plant.velocity(), &Vector1::new(2.0));
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub fn builder(position: SVector<T, N>) -> DoubleIntegratorBuilder<T, N> {
+        DoubleIntegratorBuilder {
+            position,
+            velocity: SVector::zeros(),
+            max_velocity: None,
+            max_acceleration: None,
+        }
+    }
+
+    /// Advances the plant by one step.
+    ///
+    /// # Arguments
+    ///
+    /// * `acceleration` - The commanded acceleration $u_k$, before saturation.
+    /// * `time_step` - The step $\Delta t > 0$, in seconds.
+    ///
+    /// # Returns
+    ///
+    /// `Ok(())` once the state has advanced.
+    ///
+    /// # Errors
+    ///
+    /// [`GuidanceError::NonFinite`] if `acceleration` or `time_step` contains a NaN or
+    /// $\pm\infty$, and [`GuidanceError::InvalidParameter`] if `time_step` is not $> 0$. On `Err`
+    /// the state is unchanged.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector1;
+    /// use orientate::GuidanceError;
+    /// use orientate_sim::plant::DoubleIntegrator;
+    ///
+    /// let mut plant = DoubleIntegrator::new(Vector1::zeros())?;
+    /// assert_eq!(plant.step(&Vector1::new(1.0), 0.0), Err(GuidanceError::InvalidParameter));
+    /// plant.step(&Vector1::new(1.0), 0.5)?;
+    /// assert_eq!(plant.velocity(), &Vector1::new(0.5));
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub fn step(&mut self, acceleration: &SVector<T, N>, time_step: T) -> Result<(), GuidanceError> {
+        if !time_step.is_finite() || !acceleration.iter().all(ComplexField::is_finite) {
+            return Err(GuidanceError::NonFinite);
+        }
+        if time_step <= T::zero() {
+            return Err(GuidanceError::InvalidParameter);
+        }
+        let acceleration = saturate(acceleration, self.max_acceleration);
+        let velocity = saturate(&(self.velocity + acceleration * time_step), self.max_velocity);
+        let half = T::one() / (T::one() + T::one());
+        self.position += (self.velocity + velocity) * (half * time_step);
+        self.velocity = velocity;
+        Ok(())
+    }
+
+    /// The current configuration.
+    ///
+    /// # Returns
+    ///
+    /// The configuration $q_k$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector1;
+    /// use orientate::GuidanceError;
+    /// use orientate_sim::plant::DoubleIntegrator;
+    ///
+    /// assert_eq!(DoubleIntegrator::new(Vector1::new(3.0))?.position(), &Vector1::new(3.0));
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub const fn position(&self) -> &SVector<T, N> {
+        &self.position
+    }
+
+    /// The current velocity.
+    ///
+    /// # Returns
+    ///
+    /// The velocity $\dot{q}_k$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector1;
+    /// use orientate::GuidanceError;
+    /// use orientate_sim::plant::DoubleIntegrator;
+    ///
+    /// assert_eq!(DoubleIntegrator::new(Vector1::new(3.0))?.velocity(), &Vector1::new(0.0));
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub const fn velocity(&self) -> &SVector<T, N> {
+        &self.velocity
+    }
+}
+
+/// Clamps each component to $\pm$`limit`, or returns `vector` unchanged when there is no limit.
+fn saturate<T: RealField + Copy, const N: usize>(vector: &SVector<T, N>, limit: Option<T>) -> SVector<T, N> {
+    limit.map_or(*vector, |limit| vector.map(|component| component.clamp(-limit, limit)))
+}
+
+/// Builds a [`DoubleIntegrator`] with an initial velocity or saturation.
+///
+/// Created by [`DoubleIntegrator::builder`].
+///
+/// # Examples
+///
+/// ```
+/// use nalgebra::Vector2;
+/// use orientate::GuidanceError;
+/// use orientate_sim::plant::DoubleIntegrator;
+///
+/// let plant = DoubleIntegrator::builder(Vector2::zeros())
+///     .max_velocity(2.0)
+///     .max_acceleration(1.0)
+///     .build()?;
+/// assert_eq!(plant.position(), &Vector2::zeros());
+/// # Ok::<(), GuidanceError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DoubleIntegratorBuilder<T: RealField + Copy, const N: usize> {
+    position: SVector<T, N>,
+    velocity: SVector<T, N>,
+    max_velocity: Option<T>,
+    max_acceleration: Option<T>,
+}
+
+impl<T: RealField + Copy, const N: usize> DoubleIntegratorBuilder<T, N> {
+    /// Sets the initial velocity.
+    ///
+    /// # Arguments
+    ///
+    /// * `velocity` - The initial velocity $\dot{q}_0$.
+    ///
+    /// # Returns
+    ///
+    /// The builder.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector1;
+    /// use orientate::GuidanceError;
+    /// use orientate_sim::plant::DoubleIntegrator;
+    ///
+    /// let plant = DoubleIntegrator::builder(Vector1::zeros()).velocity(Vector1::new(1.0)).build()?;
+    /// assert_eq!(plant.velocity(), &Vector1::new(1.0));
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    #[must_use]
+    pub const fn velocity(mut self, velocity: SVector<T, N>) -> Self {
+        self.velocity = velocity;
+        self
+    }
+
+    /// Sets the per-axis velocity limit.
+    ///
+    /// # Arguments
+    ///
+    /// * `max_velocity` - The limit $v_{\max} > 0$ on each $|\dot{q}_j|$.
+    ///
+    /// # Returns
+    ///
+    /// The builder.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector1;
+    /// use orientate::GuidanceError;
+    /// use orientate_sim::plant::DoubleIntegrator;
+    ///
+    /// let builder = DoubleIntegrator::builder(Vector1::zeros()).max_velocity(0.0);
+    /// assert_eq!(builder.build(), Err(GuidanceError::InvalidParameter));
+    /// ```
+    #[must_use]
+    pub const fn max_velocity(mut self, max_velocity: T) -> Self {
+        self.max_velocity = Some(max_velocity);
+        self
+    }
+
+    /// Sets the per-axis acceleration limit.
+    ///
+    /// # Arguments
+    ///
+    /// * `max_acceleration` - The limit $a_{\max} > 0$ on each $|u_j|$.
+    ///
+    /// # Returns
+    ///
+    /// The builder.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector1;
+    /// use orientate::GuidanceError;
+    /// use orientate_sim::plant::DoubleIntegrator;
+    ///
+    /// let mut plant = DoubleIntegrator::builder(Vector1::zeros()).max_acceleration(1.0).build()?;
+    /// plant.step(&Vector1::new(5.0), 1.0)?;
+    /// assert_eq!(plant.velocity(), &Vector1::new(1.0));
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    #[must_use]
+    pub const fn max_acceleration(mut self, max_acceleration: T) -> Self {
+        self.max_acceleration = Some(max_acceleration);
+        self
+    }
+
+    /// Checks every value and builds the plant.
+    ///
+    /// # Returns
+    ///
+    /// The checked [`DoubleIntegrator`].
+    ///
+    /// # Errors
+    ///
+    /// [`GuidanceError::NonFinite`] if any value is a NaN or $\pm\infty$, and
+    /// [`GuidanceError::InvalidParameter`] if a limit is not $> 0$ or the initial velocity
+    /// exceeds the velocity limit.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector1;
+    /// use orientate::GuidanceError;
+    /// use orientate_sim::plant::DoubleIntegrator;
+    ///
+    /// let builder = DoubleIntegrator::builder(Vector1::new(f64::NAN));
+    /// assert_eq!(builder.build(), Err(GuidanceError::NonFinite));
+    /// ```
+    pub fn build(self) -> Result<DoubleIntegrator<T, N>, GuidanceError> {
+        let values = self.position.iter().chain(self.velocity.iter());
+        let limits = self.max_velocity.iter().chain(self.max_acceleration.iter());
+        if !values.chain(limits.clone()).all(ComplexField::is_finite) {
+            return Err(GuidanceError::NonFinite);
+        }
+        let limits_positive = limits.into_iter().all(|limit| *limit > T::zero());
+        let velocity_within = self.max_velocity.is_none_or(|limit| self.velocity.amax() <= limit);
+        if !(limits_positive && velocity_within) {
+            return Err(GuidanceError::InvalidParameter);
+        }
+        Ok(DoubleIntegrator {
+            position: self.position,
+            velocity: self.velocity,
+            max_velocity: self.max_velocity,
+            max_acceleration: self.max_acceleration,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DoubleIntegrator;
+    use nalgebra::{Vector1, Vector3};
+    use orientate::GuidanceError;
+
+    #[test]
+    fn exact_for_constant_acceleration() {
+        let mut plant = DoubleIntegrator::builder(Vector1::new(1.0_f64))
+            .velocity(Vector1::new(2.0))
+            .build()
+            .unwrap();
+        for _ in 0..10 {
+            plant.step(&Vector1::new(-0.5), 0.1).unwrap();
+        }
+        // q = q0 + v0 t + a t^2 / 2 at t = 1.
+        assert!((plant.position().x - (1.0 + 2.0 - 0.25)).abs() < 1e-12);
+        assert!((plant.velocity().x - 1.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn rejections_leave_state_unchanged() {
+        let mut plant = DoubleIntegrator::new(Vector3::new(1.0_f32, 2.0, 3.0)).unwrap();
+        plant.step(&Vector3::repeat(1.0), 0.1).unwrap();
+        let before = plant;
+        let cases = [
+            (Vector3::new(f32::NAN, 0.0, 0.0), 0.1, GuidanceError::NonFinite),
+            (Vector3::zeros(), f32::INFINITY, GuidanceError::NonFinite),
+            (Vector3::zeros(), -0.1, GuidanceError::InvalidParameter),
+        ];
+        for (acceleration, time_step, expected) in cases {
+            assert_eq!(plant.step(&acceleration, time_step), Err(expected));
+            assert_eq!(plant, before);
+        }
+    }
+
+    #[test]
+    fn builder_rejects_bad_limits() {
+        let start = Vector1::new(0.0);
+        assert_eq!(
+            DoubleIntegrator::builder(start).max_acceleration(-1.0).build(),
+            Err(GuidanceError::InvalidParameter)
+        );
+        assert_eq!(
+            DoubleIntegrator::builder(start).max_velocity(f64::NAN).build(),
+            Err(GuidanceError::NonFinite)
+        );
+        assert_eq!(
+            DoubleIntegrator::builder(start)
+                .velocity(Vector1::new(2.0))
+                .max_velocity(1.0)
+                .build(),
+            Err(GuidanceError::InvalidParameter)
+        );
+    }
+}

@@ -20,6 +20,11 @@ keywords = ["guidance", "trajectory", "path-following", "robotics", "embedded"]
 rust-version = "1.100"
 
 [workspace.dependencies]
+# Public math backend of the core (docs/design.md, "Public dependencies"). The sim and tests use it
+# directly rather than through `orientate::nalgebra` (see AGENTS.md).
+nalgebra = { version = "0.35", default-features = false, features = ["libm"] }
+# Property tests (dev-dependency only).
+proptest = "1"
 # Dev tooling only (`xtask doc-lint`).
 syn = { version = "3", features = ["full"] }
 # `span-locations` gives line numbers outside a proc-macro, for `file:line` diagnostics.

@@ -23,7 +23,10 @@ std = ["nalgebra/std"]
 # docs/design.md ("Public dependencies").
 # `libm` is always on: without `std` or `libm`, `f32` and `f64` don't implement `RealField`, so a
 # `no_std` build would compile but be unusable. With `std` on, the platform math is used.
-nalgebra = { version = "0.35", default-features = false, features = ["libm"] }
+nalgebra = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
 
 [lints]
 workspace = true
