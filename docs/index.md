@@ -1,33 +1,36 @@
 # orientate
 
-Embedded GNC guidance and path following in Rust, written the way the math is written.
+Guidance in Rust, written the way the math is written: waypoints, trajectories and guidance laws
+over an $N$-dimensional configuration space, for vehicles and robot arms alike.
 
-Guidance turns a mission into setpoints. Given the vehicle state from
-[`estimate`](https://github.com/jbrodovsky/estimate), `orientate` computes the course,
-acceleration or position command that [`regulate`](https://github.com/jbrodovsky/regulate)
-tracks. The core is `no_std`, never allocates and never panics.
+Guidance turns a plan into setpoints. The core works on configurations
+$q \in \mathbb{R}^N$ (a vehicle position, the joint angles of an arm) and returns a position
+with velocity and acceleration feedforward for a controller to track. Vehicle laws, such as
+line-of-sight path following and proportional navigation, build on that core and feed
+[`regulate`](https://github.com/jbrodovsky/regulate) from a state estimated by
+[`estimate`](https://github.com/jbrodovsky/estimate). The core is `no_std`, never allocates and
+never panics.
 
-!!! warning "Status: placeholder"
-    Not yet published. The workspace, CI and design philosophy are in place; no guidance law is
-    implemented yet.
+!!! warning "Status: pre-release"
+    Not yet published. The contracts (`Guidance`, `Setpoint`, `Waypoint`, `Trajectory`) are in
+    place; no guidance law is implemented yet.
 
 ## An example law
 
-Line-of-sight path following commands a course from the path angle $\chi_p$, the cross-track
-error $e$ and a lookahead distance $\Delta$:
+The minimum-jerk profile between configurations $q_0$ and $q_f$ at rest, over duration $T$ with
+$\tau = t / T$, works the same for any $N$:
 
 $$
-\chi_d = \chi_p - \arctan\left( \frac{e}{\Delta} \right)
+q(t) = q_0 + (q_f - q_0)\left( 10\tau^3 - 15\tau^4 + 6\tau^5 \right)
 $$
 
-## Roadmap for v0.1
+## Roadmap
 
-| Building block | Scope |
+| Milestone | Scope |
 |---|---|
-| Waypoint and Trajectory | Shared plain-data types: the contract with the companion computer |
-| Waypoint sequencing | Acceptance radius, loiter, mission state |
-| Path following | LOS / ILOS with current and wind compensation, pure pursuit, vector field |
-| Proportional navigation | Intercept and homing |
-| Trajectory generation | Minimum jerk, trapezoidal |
+| v0.1.0 | Generic core: contracts, design decisions, sim plant, property tests |
+| v0.2.0 | N-axis trajectory generation and sampling, waypoint sequencing; first publish |
+| v0.3.0 | Vehicle path following: LOS / ILOS, pure pursuit, vector field |
+| v0.4.0 | Homing (proportional navigation) and advanced vehicle guidance |
 
-Global graph planning stays on the companion computer, with the `pathfinding` crate.
+Global planning, inverse kinematics, dynamics and collision checking stay out of scope.

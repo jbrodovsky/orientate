@@ -1,6 +1,6 @@
 [package]
 name = "orientate"
-description = "Embedded GNC guidance and path following in Rust: waypoints, LOS, pure pursuit, proportional navigation."
+description = "Embedded guidance in Rust over an N-dimensional configuration space: waypoints, trajectories, path following and homing for vehicles and robot arms."
 readme = "../README.md"
 version.workspace = true
 authors.workspace = true

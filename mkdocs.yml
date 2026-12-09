@@ -1,5 +1,5 @@
 site_name: orientate
-site_description: Embedded GNC guidance and path following in Rust, written the way the math is written.
+site_description: Guidance in Rust over an N-dimensional configuration space, written the way the math is written.
 site_url: https://jbrodovsky.github.io/orientate/
 repo_url: https://github.com/jbrodovsky/orientate
 repo_name: jbrodovsky/orientate
