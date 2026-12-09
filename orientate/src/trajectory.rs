@@ -1,13 +1,395 @@
-//! Trajectory generation (v0.1, planned): minimum jerk and trapezoidal velocity profiles.
+//! Time-parameterized trajectories in an $N$-dimensional configuration space.
 //!
+//! A [`Trajectory`] is a fixed-capacity sequence of [`TrajectoryPoint`]s, each a time $t_k$ and
+//! a [`Setpoint`] (position, velocity, acceleration), with strictly increasing times. It is the
+//! contract with the companion computer for time-indexed motion: plain data, no heap, the
+//! capacity `CAP` chosen at compile time.
+//!
+//! Generation (minimum jerk, trapezoidal velocity) and a time-indexed sampler arrive in v0.2.
 //! The minimum-jerk profile between rest-to-rest boundary conditions over duration $T$, with
-//! $\tau = t / T$:
+//! $\tau = t / T$, will be:
 //!
 //! ```math
-//! p(t) = p_0 + (p_f - p_0)\left( 10\tau^3 - 15\tau^4 + 6\tau^5 \right)
+//! q(t) = q_0 + (q_f - q_0)\left( 10\tau^3 - 15\tau^4 + 6\tau^5 \right)
 //! ```
 //!
-//! The trapezoidal profile accelerates at $a_{\max}$, cruises at $v_{\max}$ and decelerates,
-//! falling back to a triangle when the distance is too short to reach $v_{\max}$.
+//! # Examples
 //!
-//! Nothing is implemented yet.
+//! ```
+//! use nalgebra::Vector2;
+//! use orientate::{GuidanceError, Setpoint, Trajectory, TrajectoryPoint};
+//!
+//! let mut trajectory = Trajectory::<f64, 2, 8>::new();
+//! trajectory.push(TrajectoryPoint::new(0.0, Setpoint::hold(Vector2::zeros())))?;
+//! trajectory.push(TrajectoryPoint::new(2.0, Setpoint::hold(Vector2::new(1.0, 1.0))))?;
+//! assert_eq!(trajectory.duration(), Some(2.0));
+//! # Ok::<(), GuidanceError>(())
+//! ```
+
+use nalgebra::RealField;
+
+use crate::storage::FixedVec;
+use crate::validate::finite;
+use crate::{GuidanceError, Setpoint};
+
+/// One sample of a trajectory: a time and the setpoint at that time.
+///
+/// # Examples
+///
+/// ```
+/// use nalgebra::Vector1;
+/// use orientate::{Setpoint, TrajectoryPoint};
+///
+/// let point = TrajectoryPoint::new(0.5, Setpoint::hold(Vector1::new(2.0)));
+/// assert_eq!(point.time, 0.5);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrajectoryPoint<T: RealField + Copy, const N: usize> {
+    /// The time $t_k$ of the sample, in seconds.
+    pub time: T,
+    /// The setpoint $q_d(t_k)$, $\dot{q}_d(t_k)$, $\ddot{q}_d(t_k)$.
+    pub setpoint: Setpoint<T, N>,
+}
+
+impl<T: RealField + Copy, const N: usize> TrajectoryPoint<T, N> {
+    /// Creates a sample.
+    ///
+    /// # Arguments
+    ///
+    /// * `time` - The time $t_k$, in seconds.
+    /// * `setpoint` - The setpoint at $t_k$.
+    ///
+    /// # Returns
+    ///
+    /// The sample, unchecked; [`Trajectory::push`] checks it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector1;
+    /// use orientate::{Setpoint, TrajectoryPoint};
+    ///
+    /// let point = TrajectoryPoint::new(1.0_f32, Setpoint::hold(Vector1::new(0.0)));
+    /// assert_eq!(point.setpoint.position.x, 0.0);
+    /// ```
+    pub const fn new(time: T, setpoint: Setpoint<T, N>) -> Self {
+        Self { time, setpoint }
+    }
+
+    fn zero() -> Self {
+        Self::new(T::zero(), Setpoint::hold(nalgebra::SVector::zeros()))
+    }
+}
+
+/// Up to `CAP` trajectory samples with strictly increasing times, stored inline.
+///
+/// # Invariant
+///
+/// Every stored time and setpoint is finite, and $t_0 < t_1 < \dots < t_{n-1}$ with
+/// $n \le$ `CAP`.
+///
+/// # Examples
+///
+/// ```
+/// use nalgebra::Vector3;
+/// use orientate::{GuidanceError, Setpoint, Trajectory, TrajectoryPoint};
+///
+/// let points = [
+///     TrajectoryPoint::new(0.0, Setpoint::hold(Vector3::zeros())),
+///     TrajectoryPoint::new(1.0, Setpoint::hold(Vector3::new(1.0, 0.0, 0.0))),
+/// ];
+/// let trajectory = Trajectory::<f64, 3, 16>::from_points(&points)?;
+/// assert_eq!(trajectory.len(), 2);
+/// assert_eq!(trajectory.points(), &points);
+/// # Ok::<(), GuidanceError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Trajectory<T: RealField + Copy, const N: usize, const CAP: usize> {
+    points: FixedVec<TrajectoryPoint<T, N>, CAP>,
+}
+
+impl<T: RealField + Copy, const N: usize, const CAP: usize> Default for Trajectory<T, N, CAP> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T: RealField + Copy, const N: usize, const CAP: usize> Trajectory<T, N, CAP> {
+    /// Creates an empty trajectory.
+    ///
+    /// # Returns
+    ///
+    /// A trajectory with no samples and room for `CAP`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate::Trajectory;
+    ///
+    /// let trajectory = Trajectory::<f32, 6, 32>::new();
+    /// assert!(trajectory.is_empty());
+    /// assert_eq!(trajectory.capacity(), 32);
+    /// ```
+    pub fn new() -> Self {
+        Self {
+            points: FixedVec::new(TrajectoryPoint::zero()),
+        }
+    }
+
+    /// Creates a trajectory from a slice of samples.
+    ///
+    /// # Arguments
+    ///
+    /// * `points` - The samples, in strictly increasing time order.
+    ///
+    /// # Returns
+    ///
+    /// The trajectory holding every sample.
+    ///
+    /// # Errors
+    ///
+    /// As [`Trajectory::push`], for the first sample that fails.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector1;
+    /// use orientate::{GuidanceError, Setpoint, Trajectory, TrajectoryPoint};
+    ///
+    /// let point = TrajectoryPoint::new(0.0, Setpoint::hold(Vector1::new(1.0)));
+    /// let repeated = [point; 3];
+    /// assert_eq!(
+    ///     Trajectory::<f64, 1, 2>::from_points(&repeated),
+    ///     Err(GuidanceError::InvalidParameter), // equal times are not increasing
+    /// );
+    /// ```
+    pub fn from_points(points: &[TrajectoryPoint<T, N>]) -> Result<Self, GuidanceError> {
+        let mut trajectory = Self::new();
+        for point in points {
+            trajectory.push(*point)?;
+        }
+        Ok(trajectory)
+    }
+
+    /// Appends a sample after the last one.
+    ///
+    /// # Arguments
+    ///
+    /// * `point` - The sample; its time must be later than the last stored time.
+    ///
+    /// # Returns
+    ///
+    /// `Ok(())` once the sample is stored.
+    ///
+    /// # Errors
+    ///
+    /// [`GuidanceError::NonFinite`] if the time or setpoint contains a NaN or $\pm\infty$,
+    /// [`GuidanceError::InvalidParameter`] if the time is not later than the last stored time,
+    /// and [`GuidanceError::CapacityExceeded`] if the trajectory already holds `CAP` samples. On
+    /// `Err` the trajectory is unchanged.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector1;
+    /// use orientate::{GuidanceError, Setpoint, Trajectory, TrajectoryPoint};
+    ///
+    /// let mut trajectory = Trajectory::<f64, 1, 1>::new();
+    /// trajectory.push(TrajectoryPoint::new(0.0, Setpoint::hold(Vector1::new(1.0))))?;
+    /// assert_eq!(
+    ///     trajectory.push(TrajectoryPoint::new(1.0, Setpoint::hold(Vector1::new(2.0)))),
+    ///     Err(GuidanceError::CapacityExceeded { capacity: 1 }),
+    /// );
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub fn push(&mut self, point: TrajectoryPoint<T, N>) -> Result<(), GuidanceError> {
+        let time = finite(point.time)?;
+        if !point.setpoint.is_finite() {
+            return Err(GuidanceError::NonFinite);
+        }
+        if self.points.last().is_some_and(|last| time <= last.time) {
+            return Err(GuidanceError::InvalidParameter);
+        }
+        self.points.push(point)
+    }
+
+    /// The stored samples.
+    ///
+    /// # Returns
+    ///
+    /// The samples, in increasing time order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate::Trajectory;
+    ///
+    /// assert!(Trajectory::<f64, 2, 4>::new().points().is_empty());
+    /// ```
+    pub fn points(&self) -> &[TrajectoryPoint<T, N>] {
+        self.points.as_slice()
+    }
+
+    /// The number of stored samples.
+    ///
+    /// # Returns
+    ///
+    /// The sample count $n \le$ `CAP`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate::Trajectory;
+    ///
+    /// assert_eq!(Trajectory::<f64, 2, 4>::new().len(), 0);
+    /// ```
+    pub fn len(&self) -> usize {
+        self.points().len()
+    }
+
+    /// Checks whether the trajectory has no samples.
+    ///
+    /// # Returns
+    ///
+    /// `true` if there are no samples.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate::Trajectory;
+    ///
+    /// assert!(Trajectory::<f64, 2, 4>::new().is_empty());
+    /// ```
+    pub fn is_empty(&self) -> bool {
+        self.points().is_empty()
+    }
+
+    /// The maximum number of samples.
+    ///
+    /// # Returns
+    ///
+    /// `CAP`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate::Trajectory;
+    ///
+    /// assert_eq!(Trajectory::<f64, 2, 4>::new().capacity(), 4);
+    /// ```
+    pub const fn capacity(&self) -> usize {
+        CAP
+    }
+
+    /// The time span from the first sample to the last.
+    ///
+    /// # Returns
+    ///
+    /// $t_{n-1} - t_0$, or `None` if the trajectory is empty. A single sample gives zero.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector1;
+    /// use orientate::{GuidanceError, Setpoint, Trajectory, TrajectoryPoint};
+    ///
+    /// let points = [
+    ///     TrajectoryPoint::new(1.0, Setpoint::hold(Vector1::new(0.0))),
+    ///     TrajectoryPoint::new(4.0, Setpoint::hold(Vector1::new(1.0))),
+    /// ];
+    /// assert_eq!(Trajectory::<f64, 1, 2>::from_points(&points)?.duration(), Some(3.0));
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub fn duration(&self) -> Option<T> {
+        let first = self.points().first()?;
+        let last = self.points().last()?;
+        Some(last.time - first.time)
+    }
+
+    /// Removes every sample, keeping the capacity.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector1;
+    /// use orientate::{GuidanceError, Setpoint, Trajectory, TrajectoryPoint};
+    ///
+    /// let mut trajectory = Trajectory::<f64, 1, 2>::new();
+    /// trajectory.push(TrajectoryPoint::new(0.0, Setpoint::hold(Vector1::new(0.0))))?;
+    /// trajectory.clear();
+    /// assert!(trajectory.is_empty());
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub const fn clear(&mut self) {
+        self.points.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Trajectory, TrajectoryPoint};
+    use crate::{GuidanceError, Setpoint};
+    use nalgebra::Vector2;
+
+    fn sample(time: f64, x: f64) -> TrajectoryPoint<f64, 2> {
+        TrajectoryPoint::new(time, Setpoint::hold(Vector2::new(x, 0.0)))
+    }
+
+    #[test]
+    fn rejections_leave_trajectory_unchanged() {
+        let mut trajectory = Trajectory::<f64, 2, 2>::new();
+        trajectory.push(sample(1.0, 0.0)).unwrap();
+        let before = trajectory;
+        let bad = [
+            (sample(1.0, 1.0), GuidanceError::InvalidParameter),
+            (sample(0.5, 1.0), GuidanceError::InvalidParameter),
+            (sample(f64::NAN, 1.0), GuidanceError::NonFinite),
+            (sample(2.0, f64::INFINITY), GuidanceError::NonFinite),
+        ];
+        for (point, expected) in bad {
+            assert_eq!(trajectory.push(point), Err(expected));
+            assert_eq!(trajectory, before);
+        }
+        trajectory.push(sample(2.0, 1.0)).unwrap();
+        let full = trajectory;
+        assert_eq!(
+            trajectory.push(sample(3.0, 2.0)),
+            Err(GuidanceError::CapacityExceeded { capacity: 2 })
+        );
+        assert_eq!(trajectory, full);
+    }
+
+    #[test]
+    fn duration_of_empty_and_single() {
+        let mut trajectory = Trajectory::<f64, 2, 2>::default();
+        assert_eq!(trajectory.duration(), None);
+        trajectory.push(sample(5.0, 0.0)).unwrap();
+        assert_eq!(trajectory.duration(), Some(0.0));
+        assert_eq!(trajectory.len(), 1);
+        assert!(!trajectory.is_empty());
+    }
+
+    #[test]
+    fn from_points_reports_capacity() {
+        let points = [sample(0.0, 0.0), sample(1.0, 0.0), sample(2.0, 0.0)];
+        assert_eq!(
+            Trajectory::<f64, 2, 2>::from_points(&points),
+            Err(GuidanceError::CapacityExceeded { capacity: 2 })
+        );
+        let trajectory = Trajectory::<f64, 2, 3>::from_points(&points).unwrap();
+        assert_eq!(trajectory.points(), &points);
+    }
+
+    #[test]
+    fn clear_then_reuse_from_any_time() {
+        let mut trajectory = Trajectory::<f32, 1, 2>::new();
+        trajectory
+            .push(TrajectoryPoint::new(5.0, Setpoint::hold(nalgebra::Vector1::new(0.0))))
+            .unwrap();
+        trajectory.clear();
+        trajectory
+            .push(TrajectoryPoint::new(0.0, Setpoint::hold(nalgebra::Vector1::new(0.0))))
+            .unwrap();
+        assert_eq!(trajectory.len(), 1);
+    }
+}

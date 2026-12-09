@@ -47,7 +47,7 @@ just ci
 | Recipe       | Checks                                                                 |
 | ------------ | ---------------------------------------------------------------------- |
 | `fmt`        | `rustfmt` formatting (fix with `just fmt-fix`)                         |
-| `clippy`     | clippy across the feature matrix: default, `no_std`, `+libm` |
+| `clippy`     | clippy across the feature matrix: default and `no_std`           |
 | `test`       | unit tests, property tests and doctests                                |
 | `coverage`   | line coverage of the core with cargo-tarpaulin, at least 90%           |
 | `rustdoc`    | `cargo doc` with every rustdoc lint denied                             |

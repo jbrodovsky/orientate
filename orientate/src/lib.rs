@@ -1,46 +1,44 @@
-//! Embedded GNC guidance in Rust, written the way the math is written.
+//! Guidance in Rust, written the way the math is written.
 //!
-//! Guidance turns a mission into setpoints: given where the vehicle is (from `estimate`) and
-//! where it should go, it computes the heading, course, acceleration or position command that
-//! the controllers in `regulate` then track. The core is `no_std`, never allocates and never
-//! panics, so the same guidance code runs in a simulation and on a flight controller.
+//! Guidance turns a plan into setpoints: given where a system is and where it should go, it
+//! computes the reference the controller tracks next. The core works in an $N$-dimensional
+//! configuration space, `nalgebra::SVector<T, N>`: a vehicle position ($N = 2$ or $3$) or the
+//! joint angles of a robot arm ($N = 6$ or $7$). It is `no_std`, never allocates and never
+//! panics, so the same code runs in a simulation and on a microcontroller.
 //!
-//! **Status:** placeholder. The crate builds and documents its plan; guidance laws arrive as laid
-//! out in the README roadmap.
+//! **Status:** pre-release. The contracts are in place; guidance laws arrive as laid out in the
+//! README roadmap.
 //!
-//! Planned modules for v0.1:
+//! - [`guidance`]: the [`Guidance`] trait and the configuration-space [`Setpoint`]
+//! - [`waypoint`]: [`Waypoint`], a configuration to reach
+//! - [`trajectory`]: [`Trajectory`], a fixed-capacity, time-parameterized sequence of setpoints
+//! - [`mission`]: waypoint sequencing (v0.2, planned)
+//! - [`vehicle`]: vehicle path following and homing (v0.3 and v0.4, planned)
+//! - [`error`]: [`GuidanceError`], returned by every fallible call
 //!
-//! - [`waypoint`]: the shared `Waypoint` and `Trajectory` types, the contract with the companion
-//!   computer
-//! - [`mission`]: waypoint sequencing (acceptance radius, loiter, mission state)
-//! - [`path`]: path following (LOS and ILOS with current and wind compensation, pure pursuit,
-//!   vector field)
-//! - [`pronav`]: proportional navigation for intercept and homing
-//! - [`trajectory`]: trajectory generation (minimum jerk, trapezoidal velocity)
-//!
-//! [`error`] sits outside the list: every guidance law may return a [`GuidanceError`].
+//! The scalar is generic, `T: RealField + Copy`, so `f32` and `f64` share one implementation.
+//! [`nalgebra`] is re-exported for convenience.
 //!
 //! # Examples
 //!
-//! Line-of-sight guidance commands the course $\chi_d = \chi_p - \arctan(e / \Delta)$ from the
-//! path angle $\chi_p$, the cross-track error $e$ and the lookahead distance $\Delta > 0$. A
-//! fallible step refuses a bad lookahead instead of dividing by zero:
+//! A two-sample trajectory for a 6-axis arm, then the configuration-space checks every law
+//! relies on:
 //!
 //! ```
-//! use orientate::GuidanceError;
+//! use nalgebra::Vector6;
+//! use orientate::{GuidanceError, Setpoint, Trajectory, TrajectoryPoint, Waypoint};
 //!
-//! /// chi_d = chi_p - atan(e / Δ)
-//! fn line_of_sight_course(path_angle: f64, cross_track_error: f64, lookahead: f64) -> Result<f64, GuidanceError> {
-//!     if !(lookahead > 0.0) {
-//!         return Err(GuidanceError::InvalidParameter);
-//!     }
-//!     Ok(path_angle - (cross_track_error / lookahead).atan())
-//! }
+//! let home = Vector6::zeros();
+//! let target = Vector6::new(0.0, -0.5, 1.2, 0.0, 0.8, 0.0);
 //!
-//! // On the path, steer along it; off to the side, steer back toward it.
-//! assert_eq!(line_of_sight_course(0.5, 0.0, 10.0)?, 0.5);
-//! assert!(line_of_sight_course(0.0, 5.0, 10.0)? < 0.0);
-//! assert_eq!(line_of_sight_course(0.0, 5.0, 0.0), Err(GuidanceError::InvalidParameter));
+//! let mut trajectory = Trajectory::<f64, 6, 64>::new();
+//! trajectory.push(TrajectoryPoint::new(0.0, Setpoint::hold(home)))?;
+//! trajectory.push(TrajectoryPoint::new(2.0, Setpoint::hold(target)))?;
+//! assert_eq!(trajectory.duration(), Some(2.0));
+//!
+//! let goal = Waypoint::new(target, 0.01)?;
+//! assert!(goal.is_reached(&target)?);
+//! assert!(!goal.is_reached(&home)?);
 //! # Ok::<(), GuidanceError>(())
 //! ```
 // Tests link `std` so they can assert on `to_string()` and friends in every feature
@@ -49,11 +47,25 @@
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 
 pub mod error;
+pub mod guidance;
 pub mod mission;
-pub mod path;
-pub mod pronav;
 pub mod trajectory;
+pub mod vehicle;
 pub mod waypoint;
+
+mod storage;
+mod validate;
 
 /// Re-export of the error type returned throughout this crate.
 pub use error::GuidanceError;
+/// Re-export of the guidance trait and the configuration-space setpoint.
+pub use guidance::{Guidance, Setpoint};
+/// Re-export of the trajectory container and its samples.
+pub use trajectory::{Trajectory, TrajectoryPoint};
+/// Re-export of the waypoint and its builder.
+pub use waypoint::{Waypoint, WaypointBuilder};
+
+/// Re-export of the math backend, which appears in this crate's public API.
+///
+/// Outside this crate, depend on `nalgebra` directly (see AGENTS.md).
+pub use nalgebra;

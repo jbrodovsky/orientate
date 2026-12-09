@@ -47,8 +47,6 @@ jobs:
           # features across the workspace, so it is excluded here or it would turn std back on.
           - name: no_std
             flags: --exclude orientate-sim --no-default-features
-          - name: no_std + libm
-            flags: --exclude orientate-sim --no-default-features --features libm
     steps:
       - uses: actions/checkout@v7
       - name: Install pinned toolchain
@@ -131,4 +129,4 @@ jobs:
         run: rustup toolchain install && rustup show
       - uses: Swatinem/rust-cache@v2
       # No std on the target, so any accidental std use in the core fails to link here.
-      - run: cargo build -p orientate --no-default-features --features libm --target thumbv7em-none-eabihf
+      - run: cargo build -p orientate --no-default-features --target thumbv7em-none-eabihf

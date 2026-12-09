@@ -13,12 +13,17 @@ rust-version.workspace = true
 
 [features]
 default = ["std"]
-# `std` support for desktop use. Empty until the first guidance law lands; it exists now so
-# downstream feature selections never break. There is no `alloc` feature: the core never
-# allocates, and missions and trajectories use fixed-capacity storage.
-std = []
-# Float math for `no_std` targets.
-libm = []
+# `std` support for desktop use: nalgebra's float math uses the platform's. There is no
+# `alloc` feature: the core never allocates, and missions and trajectories use fixed-capacity
+# storage.
+std = ["nalgebra/std"]
+
+[dependencies]
+# Public dependency: vectors and the `RealField` scalar bound appear in signatures. See
+# docs/design.md ("Public dependencies").
+# `libm` is always on: without `std` or `libm`, `f32` and `f64` don't implement `RealField`, so a
+# `no_std` build would compile but be unusable. With `std` on, the platform math is used.
+nalgebra = { version = "0.35", default-features = false, features = ["libm"] }
 
 [lints]
 workspace = true
