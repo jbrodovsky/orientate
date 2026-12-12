@@ -75,6 +75,12 @@ impl<T: RealField + Copy> TrackingMetrics<T> {
 
     /// Records one sample of the tracking error.
     ///
+    /// ```math
+    /// e_k = \lVert q_{d,k} - q_k \rVert, \qquad
+    /// \textstyle\sum e^2 \leftarrow \sum e^2 + e_k^2, \qquad
+    /// e_{\max} \leftarrow \max(e_{\max}, e_k)
+    /// ```
+    ///
     /// # Arguments
     ///
     /// * `reference` - The reference configuration $q_{d,k}$.
@@ -86,8 +92,8 @@ impl<T: RealField + Copy> TrackingMetrics<T> {
     ///
     /// # Errors
     ///
-    /// [`GuidanceError::NonFinite`] if either configuration contains a NaN or $\pm\infty$; the
-    /// metrics are unchanged.
+    /// [`GuidanceError::NonFinite`] if either configuration contains a NaN or $\pm\infty$, or if
+    /// $e_k$ or the running sum of squares overflows; the metrics are unchanged.
     ///
     /// # Examples
     ///
@@ -107,10 +113,11 @@ impl<T: RealField + Copy> TrackingMetrics<T> {
         actual: &SVector<T, N>,
     ) -> Result<(), GuidanceError> {
         let error = (reference - actual).norm();
-        if !error.is_finite() {
+        let sum_of_squares = self.sum_of_squares + error * error;
+        if !sum_of_squares.is_finite() {
             return Err(GuidanceError::NonFinite);
         }
-        self.sum_of_squares += error * error;
+        self.sum_of_squares = sum_of_squares;
         self.max_error = self.max_error.max(error);
         self.samples = self.samples.saturating_add(1);
         Ok(())
@@ -176,5 +183,31 @@ impl<T: RealField + Copy> TrackingMetrics<T> {
     /// ```
     pub fn max_error(&self) -> Option<T> {
         (self.samples > 0).then_some(self.max_error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TrackingMetrics;
+    use nalgebra::Vector1;
+    use orientate::GuidanceError;
+
+    #[test]
+    fn overflow_is_refused_and_leaves_metrics_unchanged() {
+        let mut metrics = TrackingMetrics::new();
+        // e = 1.5e19, so e^2 = 2.25e38 fits in f32 once but not twice.
+        metrics.record(&Vector1::new(1.5e19_f32), &Vector1::new(0.0)).unwrap();
+        let before = metrics;
+        assert_eq!(
+            metrics.record(&Vector1::new(1.5e19), &Vector1::new(0.0)),
+            Err(GuidanceError::NonFinite)
+        );
+        // The difference itself overflows.
+        assert_eq!(
+            metrics.record(&Vector1::new(3e38), &Vector1::new(-3e38)),
+            Err(GuidanceError::NonFinite)
+        );
+        assert_eq!(metrics, before);
+        assert_eq!(metrics.max_error(), Some(1.5e19));
     }
 }

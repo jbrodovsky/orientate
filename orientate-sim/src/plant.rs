@@ -21,15 +21,7 @@ use orientate::GuidanceError;
 ///
 /// Each step clamps the commanded acceleration to $|u_j| \le a_{\max}$, integrates the
 /// velocity and clamps it to $|\dot{q}_j| \le v_{\max}$, then integrates the position with the
-/// trapezoidal rule:
-///
-/// ```math
-/// \dot{q}_{k+1} = \operatorname{sat}_{v_{\max}}\left( \dot{q}_k + u_k \Delta t \right),
-/// \qquad
-/// q_{k+1} = q_k + \tfrac{1}{2}\left( \dot{q}_k + \dot{q}_{k+1} \right) \Delta t
-/// ```
-///
-/// Without saturation this is exact for a constant acceleration over the step.
+/// trapezoidal rule; [`DoubleIntegrator::step`] gives the update.
 ///
 /// # Examples
 ///
@@ -116,6 +108,15 @@ impl<T: RealField + Copy, const N: usize> DoubleIntegrator<T, N> {
 
     /// Advances the plant by one step.
     ///
+    /// ```math
+    /// \dot{q}_{k+1} = \operatorname{sat}_{v_{\max}}\left( \dot{q}_k
+    ///   + \operatorname{sat}_{a_{\max}}(u_k) \Delta t \right),
+    /// \qquad
+    /// q_{k+1} = q_k + \tfrac{1}{2}\left( \dot{q}_k + \dot{q}_{k+1} \right) \Delta t
+    /// ```
+    ///
+    /// Without saturation this is exact for a constant acceleration over the step.
+    ///
     /// # Arguments
     ///
     /// * `acceleration` - The commanded acceleration $u_k$, before saturation.
@@ -128,8 +129,9 @@ impl<T: RealField + Copy, const N: usize> DoubleIntegrator<T, N> {
     /// # Errors
     ///
     /// [`GuidanceError::NonFinite`] if `acceleration` or `time_step` contains a NaN or
-    /// $\pm\infty$, and [`GuidanceError::InvalidParameter`] if `time_step` is not $> 0$. On `Err`
-    /// the state is unchanged.
+    /// $\pm\infty$, or if the new state $q_{k+1}$, $\dot{q}_{k+1}$ overflows, and
+    /// [`GuidanceError::InvalidParameter`] if `time_step` is not $> 0$. On `Err` the state is
+    /// unchanged.
     ///
     /// # Examples
     ///
@@ -154,7 +156,11 @@ impl<T: RealField + Copy, const N: usize> DoubleIntegrator<T, N> {
         let acceleration = saturate(acceleration, self.max_acceleration);
         let velocity = saturate(&(self.velocity + acceleration * time_step), self.max_velocity);
         let half = T::one() / (T::one() + T::one());
-        self.position += (self.velocity + velocity) * (half * time_step);
+        let position = self.position + (self.velocity + velocity) * (half * time_step);
+        if !position.iter().chain(velocity.iter()).all(ComplexField::is_finite) {
+            return Err(GuidanceError::NonFinite);
+        }
+        self.position = position;
         self.velocity = velocity;
         Ok(())
     }
@@ -384,6 +390,8 @@ mod tests {
             (Vector3::new(f32::NAN, 0.0, 0.0), 0.1, GuidanceError::NonFinite),
             (Vector3::zeros(), f32::INFINITY, GuidanceError::NonFinite),
             (Vector3::zeros(), -0.1, GuidanceError::InvalidParameter),
+            // Finite inputs whose integrated velocity and position overflow f32.
+            (Vector3::new(1e30, 0.0, 0.0), 1e10, GuidanceError::NonFinite),
         ];
         for (acceleration, time_step, expected) in cases {
             assert_eq!(plant.step(&acceleration, time_step), Err(expected));
