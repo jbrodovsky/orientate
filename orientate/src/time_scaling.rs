@@ -1,0 +1,482 @@
+//! Time scalings: how fast to move along a path, independent of the path.
+//!
+//! A time scaling maps time $t \in [0, T]$ to a path parameter $s(t) \in [0, 1]$, rest to rest:
+//! $s(0) = 0$, $s(T) = 1$, $\dot{s}(0) = \dot{s}(T) = 0$. A path $q(s)$ in any state space then
+//! moves as $q(s(t))$, with $\dot{q} = q'(s) \dot{s}$ and
+//! $\ddot{q} = q''(s) \dot{s}^2 + q'(s) \ddot{s}$. Because $s$ is a scalar, one scaling drives
+//! every axis together, so all axes start and finish at the same time.
+//!
+//! Outside $[0, T]$ a scaling holds its boundary: $s = 0$ before the start and $s = 1$ after the
+//! end, at rest.
+//!
+//! # Examples
+//!
+//! ```
+//! use orientate::GuidanceError;
+//! use orientate::time_scaling::{MinimumJerk, TimeScaling};
+//!
+//! let scaling = MinimumJerk::new(2.0)?;
+//! assert_eq!(scaling.sample(1.0)?.value, 0.5);
+//! # Ok::<(), GuidanceError>(())
+//! ```
+
+use nalgebra::RealField;
+
+use crate::GuidanceError;
+use crate::validate::{finite, positive};
+
+/// The path parameter and its first two time derivatives at one instant.
+///
+/// # Examples
+///
+/// ```
+/// use orientate::time_scaling::TimeScalingSample;
+///
+/// let sample = TimeScalingSample { value: 1.0, rate: 0.0, acceleration: 0.0 };
+/// assert_eq!(sample.value, 1.0);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TimeScalingSample<T: RealField + Copy> {
+    /// The path parameter $s \in [0, 1]$.
+    pub value: T,
+    /// Its rate $\dot{s}$, in 1/s.
+    pub rate: T,
+    /// Its acceleration $\ddot{s}$, in 1/s².
+    pub acceleration: T,
+}
+
+impl<T: RealField + Copy> TimeScalingSample<T> {
+    fn at_rest(value: T) -> Self {
+        Self {
+            value,
+            rate: T::zero(),
+            acceleration: T::zero(),
+        }
+    }
+}
+
+/// A rest-to-rest time scaling $s(t)$ from 0 to 1 over a finite duration.
+///
+/// # For implementors
+///
+/// `sample` returns [`GuidanceError::NonFinite`] for a non-finite time, holds $s = 0$ for
+/// $t < 0$ and $s = 1$ for $t > T$ at rest, and returns finite values everywhere else.
+///
+/// # Examples
+///
+/// ```
+/// use orientate::GuidanceError;
+/// use orientate::time_scaling::{TimeScaling, Trapezoidal};
+///
+/// let scaling = Trapezoidal::new(1.0, 2.0)?;
+/// assert_eq!(scaling.sample(scaling.duration())?.value, 1.0);
+/// # Ok::<(), GuidanceError>(())
+/// ```
+pub trait TimeScaling {
+    /// The real scalar, `f32` or `f64`.
+    type Scalar: RealField + Copy;
+
+    /// The time to go from $s = 0$ to $s = 1$.
+    ///
+    /// # Returns
+    ///
+    /// The duration $T > 0$, in seconds.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate::GuidanceError;
+    /// use orientate::time_scaling::{MinimumJerk, TimeScaling};
+    ///
+    /// assert_eq!(MinimumJerk::new(3.0)?.duration(), 3.0);
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    fn duration(&self) -> Self::Scalar;
+
+    /// Evaluates the scaling at a time.
+    ///
+    /// # Arguments
+    ///
+    /// * `time` - The time $t$ since the start, in seconds.
+    ///
+    /// # Returns
+    ///
+    /// $s(t)$, $\dot{s}(t)$ and $\ddot{s}(t)$, held at the boundary outside $[0, T]$.
+    ///
+    /// # Errors
+    ///
+    /// [`GuidanceError::NonFinite`] if `time` is a NaN or $\pm\infty$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate::GuidanceError;
+    /// use orientate::time_scaling::{MinimumJerk, TimeScaling};
+    ///
+    /// let scaling = MinimumJerk::new(1.0)?;
+    /// assert_eq!(scaling.sample(-1.0)?.value, 0.0);
+    /// assert_eq!(scaling.sample(f64::NAN), Err(GuidanceError::NonFinite));
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    fn sample(&self, time: Self::Scalar) -> Result<TimeScalingSample<Self::Scalar>, GuidanceError>;
+}
+
+/// Converts an `f64` constant to the scalar type.
+fn constant<T: RealField + Copy>(value: f64) -> T {
+    nalgebra::convert(value)
+}
+
+/// The minimum-jerk (quintic) time scaling.
+///
+/// With $\tau = t / T$:
+///
+/// ```math
+/// s = 10\tau^3 - 15\tau^4 + 6\tau^5, \qquad
+/// \dot{s} = \frac{30\tau^2 - 60\tau^3 + 30\tau^4}{T}, \qquad
+/// \ddot{s} = \frac{60\tau - 180\tau^2 + 120\tau^3}{T^2}
+/// ```
+///
+/// It minimizes $\int_0^T \dddot{s}^2 dt$ for rest-to-rest motion with zero boundary
+/// acceleration. The peaks are $\dot{s}_{\max} = \tfrac{15}{8T}$ and
+/// $\ddot{s}_{\max} = \tfrac{10\sqrt{3}}{3T^2}$.
+///
+/// # Examples
+///
+/// ```
+/// use orientate::GuidanceError;
+/// use orientate::time_scaling::{MinimumJerk, TimeScaling};
+///
+/// let scaling = MinimumJerk::new(2.0)?;
+/// assert_eq!(scaling.sample(2.0)?.value, 1.0);
+/// # Ok::<(), GuidanceError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MinimumJerk<T: RealField + Copy> {
+    duration: T,
+}
+
+impl<T: RealField + Copy> MinimumJerk<T> {
+    /// Creates a scaling with a given duration.
+    ///
+    /// # Arguments
+    ///
+    /// * `duration` - The duration $T > 0$, in seconds.
+    ///
+    /// # Returns
+    ///
+    /// The scaling.
+    ///
+    /// # Errors
+    ///
+    /// [`GuidanceError::NonFinite`] if `duration` is a NaN or $\pm\infty$, and
+    /// [`GuidanceError::InvalidParameter`] if it is not $> 0$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate::GuidanceError;
+    /// use orientate::time_scaling::MinimumJerk;
+    ///
+    /// assert_eq!(MinimumJerk::new(0.0), Err(GuidanceError::InvalidParameter));
+    /// ```
+    pub fn new(duration: T) -> Result<Self, GuidanceError> {
+        Ok(Self {
+            duration: positive(duration)?,
+        })
+    }
+
+    /// Creates the fastest scaling within rate and acceleration limits.
+    ///
+    /// ```math
+    /// T = \max\left( \frac{15}{8\,\dot{s}_{\max}},\ \sqrt{\frac{10\sqrt{3}}{3\,\ddot{s}_{\max}}} \right)
+    /// ```
+    ///
+    /// # Arguments
+    ///
+    /// * `max_rate` - The limit $\dot{s}_{\max} > 0$, in 1/s.
+    /// * `max_acceleration` - The limit $\ddot{s}_{\max} > 0$, in 1/s².
+    ///
+    /// # Returns
+    ///
+    /// The scaling with the shortest duration that respects both limits.
+    ///
+    /// # Errors
+    ///
+    /// [`GuidanceError::NonFinite`] if a limit is a NaN or $\pm\infty$, and
+    /// [`GuidanceError::InvalidParameter`] if a limit is not $> 0$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate::GuidanceError;
+    /// use orientate::time_scaling::{MinimumJerk, TimeScaling};
+    ///
+    /// let scaling = MinimumJerk::with_limits(1.0, 100.0)?;
+    /// assert_eq!(scaling.duration(), 1.875);
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub fn with_limits(max_rate: T, max_acceleration: T) -> Result<Self, GuidanceError> {
+        let rate_bound = constant::<T>(15.0 / 8.0) / positive(max_rate)?;
+        let peak_acceleration_coefficient = constant::<T>(10.0) * constant::<T>(3.0).sqrt() / constant::<T>(3.0);
+        let acceleration_bound = (peak_acceleration_coefficient / positive(max_acceleration)?).sqrt();
+        Self::new(rate_bound.max(acceleration_bound))
+    }
+}
+
+impl<T: RealField + Copy> TimeScaling for MinimumJerk<T> {
+    type Scalar = T;
+
+    fn duration(&self) -> T {
+        self.duration
+    }
+
+    fn sample(&self, time: T) -> Result<TimeScalingSample<T>, GuidanceError> {
+        let time = finite(time)?;
+        if time <= T::zero() {
+            return Ok(TimeScalingSample::at_rest(T::zero()));
+        }
+        if time >= self.duration {
+            return Ok(TimeScalingSample::at_rest(T::one()));
+        }
+        let tau = time / self.duration;
+        let (tau2, tau3) = (tau * tau, tau * tau * tau);
+        let c = constant::<T>;
+        Ok(TimeScalingSample {
+            value: tau3 * (c(10.0) - c(15.0) * tau + c(6.0) * tau2),
+            rate: tau2 * (c(30.0) - c(60.0) * tau + c(30.0) * tau2) / self.duration,
+            acceleration: tau * (c(60.0) - c(180.0) * tau + c(120.0) * tau2) / (self.duration * self.duration),
+        })
+    }
+}
+
+/// The trapezoidal-velocity time scaling, with a triangle fallback.
+///
+/// Accelerates at $\ddot{s}_{\max}$ for $t_a$, cruises at $\dot{s}_{\text{peak}}$ for $t_c$,
+/// then decelerates for $t_a$. When $\dot{s}_{\max}^2 / \ddot{s}_{\max} > 1$ the cruise
+/// phase vanishes and the profile is a triangle that peaks below $\dot{s}_{\max}$:
+///
+/// ```math
+/// \begin{cases}
+/// t_a = \dot{s}_{\max} / \ddot{s}_{\max}, \quad
+///   t_c = 1/\dot{s}_{\max} - t_a, \quad \dot{s}_{\text{peak}} = \dot{s}_{\max}
+///   & \text{if } \dot{s}_{\max}^2 \le \ddot{s}_{\max} \\
+/// t_a = 1 / \sqrt{\ddot{s}_{\max}}, \quad t_c = 0, \quad
+///   \dot{s}_{\text{peak}} = \sqrt{\ddot{s}_{\max}} & \text{otherwise}
+/// \end{cases}
+/// ```
+///
+/// The duration is $T = 2 t_a + t_c$, the shortest possible under both limits.
+///
+/// # Examples
+///
+/// ```
+/// use orientate::GuidanceError;
+/// use orientate::time_scaling::{TimeScaling, Trapezoidal};
+///
+/// let scaling = Trapezoidal::new(0.5, 1.0)?;
+/// assert_eq!(scaling.duration(), 2.5);
+/// # Ok::<(), GuidanceError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Trapezoidal<T: RealField + Copy> {
+    acceleration: T,
+    peak_rate: T,
+    acceleration_time: T,
+    cruise_time: T,
+}
+
+impl<T: RealField + Copy> Trapezoidal<T> {
+    /// Creates the fastest trapezoidal scaling within rate and acceleration limits.
+    ///
+    /// # Arguments
+    ///
+    /// * `max_rate` - The limit $\dot{s}_{\max} > 0$, in 1/s.
+    /// * `max_acceleration` - The limit $\ddot{s}_{\max} > 0$, in 1/s².
+    ///
+    /// # Returns
+    ///
+    /// The scaling; a triangle if the cruise rate can't be reached.
+    ///
+    /// # Errors
+    ///
+    /// [`GuidanceError::NonFinite`] if a limit is a NaN or $\pm\infty$, and
+    /// [`GuidanceError::InvalidParameter`] if a limit is not $> 0$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate::GuidanceError;
+    /// use orientate::time_scaling::{TimeScaling, Trapezoidal};
+    ///
+    /// // Too short to reach the rate limit: a triangle with T = 2 / sqrt(4).
+    /// assert_eq!(Trapezoidal::new(10.0, 4.0)?.duration(), 1.0);
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub fn new(max_rate: T, max_acceleration: T) -> Result<Self, GuidanceError> {
+        let max_rate = positive(max_rate)?;
+        let acceleration = positive(max_acceleration)?;
+        let (peak_rate, cruise_time) = if max_rate * max_rate <= acceleration {
+            (max_rate, T::one() / max_rate - max_rate / acceleration)
+        } else {
+            (acceleration.sqrt(), T::zero())
+        };
+        Ok(Self {
+            acceleration,
+            peak_rate,
+            acceleration_time: peak_rate / acceleration,
+            cruise_time,
+        })
+    }
+}
+
+impl<T: RealField + Copy> TimeScaling for Trapezoidal<T> {
+    type Scalar = T;
+
+    fn duration(&self) -> T {
+        self.acceleration_time + self.acceleration_time + self.cruise_time
+    }
+
+    fn sample(&self, time: T) -> Result<TimeScalingSample<T>, GuidanceError> {
+        let time = finite(time)?;
+        let half = constant::<T>(0.5);
+        let cruise_end = self.acceleration_time + self.cruise_time;
+        let duration = self.duration();
+        Ok(if time <= T::zero() {
+            TimeScalingSample::at_rest(T::zero())
+        } else if time < self.acceleration_time {
+            TimeScalingSample {
+                value: half * self.acceleration * time * time,
+                rate: self.acceleration * time,
+                acceleration: self.acceleration,
+            }
+        } else if time < cruise_end {
+            TimeScalingSample {
+                value: half * self.peak_rate * self.acceleration_time
+                    + self.peak_rate * (time - self.acceleration_time),
+                rate: self.peak_rate,
+                acceleration: T::zero(),
+            }
+        } else if time < duration {
+            let time_to_go = duration - time;
+            TimeScalingSample {
+                value: T::one() - half * self.acceleration * time_to_go * time_to_go,
+                rate: self.acceleration * time_to_go,
+                acceleration: -self.acceleration,
+            }
+        } else {
+            TimeScalingSample::at_rest(T::one())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MinimumJerk, TimeScaling, TimeScalingSample, Trapezoidal};
+    use crate::GuidanceError;
+
+    const TOLERANCE: f64 = 1e-12;
+
+    fn assert_close(actual: f64, expected: f64) {
+        assert!((actual - expected).abs() < TOLERANCE, "{actual} != {expected}");
+    }
+
+    /// Central differences of `value` and `rate` match `rate` and `acceleration`.
+    fn assert_derivatives_consistent(scaling: &impl TimeScaling<Scalar = f64>) {
+        let step = 1e-6;
+        let duration = scaling.duration();
+        for index in 1..100_u32 {
+            let time = duration * f64::from(index) / 100.0;
+            let before = scaling.sample(time - step).unwrap();
+            let after = scaling.sample(time + step).unwrap();
+            let now = scaling.sample(time).unwrap();
+            assert!(((after.value - before.value) / (2.0 * step) - now.rate).abs() < 1e-5);
+            let acceleration = (after.rate - before.rate) / (2.0 * step);
+            // Trapezoidal acceleration jumps at phase boundaries; skip samples straddling one.
+            if (before.acceleration - after.acceleration).abs() < TOLERANCE {
+                assert!((acceleration - now.acceleration).abs() < 1e-5);
+            }
+        }
+    }
+
+    fn assert_boundaries(scaling: &impl TimeScaling<Scalar = f64>) {
+        let duration = scaling.duration();
+        let rest_start = TimeScalingSample {
+            value: 0.0,
+            rate: 0.0,
+            acceleration: 0.0,
+        };
+        let rest_end = TimeScalingSample {
+            value: 1.0,
+            rate: 0.0,
+            acceleration: 0.0,
+        };
+        assert_eq!(scaling.sample(0.0).unwrap(), rest_start);
+        assert_eq!(scaling.sample(-5.0).unwrap(), rest_start);
+        assert_eq!(scaling.sample(duration).unwrap(), rest_end);
+        assert_eq!(scaling.sample(duration + 5.0).unwrap(), rest_end);
+        assert_eq!(scaling.sample(f64::INFINITY), Err(GuidanceError::NonFinite));
+    }
+
+    #[test]
+    fn minimum_jerk_boundaries_and_derivatives() {
+        let scaling = MinimumJerk::new(2.0).unwrap();
+        assert_boundaries(&scaling);
+        assert_derivatives_consistent(&scaling);
+        let middle = scaling.sample(1.0).unwrap();
+        assert_close(middle.value, 0.5);
+        assert_close(middle.rate, 15.0 / 8.0 / 2.0);
+        assert_close(middle.acceleration, 0.0);
+    }
+
+    #[test]
+    fn minimum_jerk_limits_are_met_and_tight() {
+        for (max_rate, max_acceleration) in [(1.0, 100.0), (100.0, 1.0), (0.3, 0.2)] {
+            let scaling = MinimumJerk::with_limits(max_rate, max_acceleration).unwrap();
+            let (mut peak_rate, mut peak_acceleration) = (0.0_f64, 0.0_f64);
+            for index in 0..=10_000_u32 {
+                let time = scaling.duration() * f64::from(index) / 10_000.0;
+                let sample = scaling.sample(time).unwrap();
+                peak_rate = peak_rate.max(sample.rate);
+                peak_acceleration = peak_acceleration.max(sample.acceleration.abs());
+            }
+            assert!(peak_rate <= max_rate + 1e-9 && peak_acceleration <= max_acceleration + 1e-9);
+            let rate_tight = (peak_rate - max_rate).abs() < 1e-6;
+            let acceleration_tight = (peak_acceleration - max_acceleration).abs() < 1e-6;
+            assert!(rate_tight || acceleration_tight);
+        }
+    }
+
+    #[test]
+    fn trapezoid_and_triangle() {
+        let trapezoid = Trapezoidal::new(0.5, 1.0).unwrap();
+        assert_close(trapezoid.duration(), 2.5);
+        assert_boundaries(&trapezoid);
+        assert_derivatives_consistent(&trapezoid);
+        assert_close(trapezoid.sample(1.25).unwrap().value, 0.5);
+        assert_close(trapezoid.sample(1.25).unwrap().rate, 0.5);
+
+        let triangle = Trapezoidal::new(10.0, 4.0).unwrap();
+        assert_close(triangle.duration(), 1.0);
+        assert_boundaries(&triangle);
+        assert_derivatives_consistent(&triangle);
+        assert_close(triangle.sample(0.5).unwrap().rate, 2.0);
+    }
+
+    #[test]
+    fn rejects_bad_parameters() {
+        assert_eq!(MinimumJerk::new(f64::NAN), Err(GuidanceError::NonFinite));
+        assert_eq!(MinimumJerk::new(-1.0), Err(GuidanceError::InvalidParameter));
+        assert_eq!(MinimumJerk::with_limits(0.0, 1.0), Err(GuidanceError::InvalidParameter));
+        assert_eq!(MinimumJerk::with_limits(1.0, f64::NAN), Err(GuidanceError::NonFinite));
+        assert_eq!(Trapezoidal::new(1.0, 0.0), Err(GuidanceError::InvalidParameter));
+        assert_eq!(Trapezoidal::new(f64::INFINITY, 1.0), Err(GuidanceError::NonFinite));
+    }
+
+    #[test]
+    fn works_in_f32() {
+        let scaling = Trapezoidal::new(1.0_f32, 1.0).unwrap();
+        assert!((scaling.sample(1.0).unwrap().value - 0.5).abs() < 1e-6);
+        let scaling = MinimumJerk::new(1.0_f32).unwrap();
+        assert!((scaling.sample(0.5).unwrap().value - 0.5).abs() < 1e-6);
+    }
+}
