@@ -13,6 +13,9 @@ minor version bump (0.x) may contain breaking changes.
 - The domain-generic core over an $N$-dimensional configuration space (`nalgebra::SVector<T, N>`,
   generic real scalar): the `Guidance` trait, `Setpoint`, `Waypoint` with `WaypointBuilder`,
   and the fixed-capacity `Trajectory` with `TrajectoryPoint`. `nalgebra` is re-exported.
+- `time_scaling`: the `TimeScaling` trait and rest-to-rest `MinimumJerk` (fixed duration or
+  fastest within rate and acceleration limits) and `Trapezoidal` (with triangle fallback)
+  scalings.
 - `vehicle` module for path following and homing (planned).
 - `orientate-sim`: an N-axis double-integrator plant and tracking metrics.
 - Property tests for the safety invariants (finite outputs, capacity, unchanged on error).

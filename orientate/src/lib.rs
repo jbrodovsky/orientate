@@ -12,6 +12,7 @@
 //! - [`guidance`]: the [`Guidance`] trait and the configuration-space [`Setpoint`]
 //! - [`waypoint`]: [`Waypoint`], a configuration to reach
 //! - [`trajectory`]: [`Trajectory`], a fixed-capacity, time-parameterized sequence of setpoints
+//! - [`time_scaling`]: rest-to-rest time scalings $s(t)$ (minimum jerk, trapezoidal)
 //! - [`mission`]: waypoint sequencing (v0.2, planned)
 //! - [`vehicle`]: vehicle path following and homing (v0.3 and v0.4, planned)
 //! - [`error`]: [`GuidanceError`], returned by every fallible call
@@ -49,6 +50,7 @@
 pub mod error;
 pub mod guidance;
 pub mod mission;
+pub mod time_scaling;
 pub mod trajectory;
 pub mod vehicle;
 pub mod waypoint;
