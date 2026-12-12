@@ -1,7 +1,7 @@
 # orientate
 
 Guidance in Rust, written the way the math is written: waypoints, trajectories and guidance laws
-over an N-dimensional configuration space, for vehicles and robot arms alike.
+that don't care what the state is.
 
 > **Status:** pre-release, not yet published. The contracts (`Guidance`, `Setpoint`,
 > `Waypoint`, `Trajectory`) are in place and the core builds for desktop and bare-metal
@@ -10,42 +10,31 @@ over an N-dimensional configuration space, for vehicles and robot arms alike.
 ## Thesis
 
 **orientate** turns a plan into setpoints, one step at a time. Given where a system is and where
-it should go, a guidance law computes the reference its controller tracks next: a position with
-velocity and acceleration feedforward, a course, a lateral acceleration.
+it should go, a guidance law computes the reference a controller tracks next.
 
-Most of that math doesn't care what moves. A waypoint, a trajectory, a trapezoidal velocity
-profile or a minimum-jerk blend is the same whether the configuration is a drone's position
-($N = 3$) or the six joint angles of an arm ($N = 6$). So the core is generic over the
-configuration space, `nalgebra::SVector<T, N>`, and over the scalar (`f32` or `f64`).
-Vehicle-specific laws (line-of-sight, pure pursuit, vector field, proportional navigation) live
-in a `vehicle` module built on that core. One `no_std`, allocation-free, panic-free API runs from
-a desktop simulation to a microcontroller.
+That math doesn't care what the state means. A waypoint, a trajectory, a trapezoidal velocity
+profile or a minimum-jerk blend is the same whether the coordinates are a position, the joint
+angles of an arm or any other set of axes. So the core is generic over the state and over the
+scalar (`f32` or `f64`), and the `Guidance` trait puts no constraint on what a law reads. One
+`no_std`, allocation-free, panic-free API runs from a desktop simulation to a microcontroller.
 
-For vehicles it is the guidance layer of an open GNC stack, between its two companions:
+Domain-specific laws (vehicle path following and homing) come later, in their own module, built
+on the generic core rather than shaping it.
 
-```
-estimate  ──  where am I?          state estimate
-orientate ──  where should I go?   setpoints
-regulate  ──  what do I command?   actuator commands
-```
+**Positioning:** the online half of guidance, done properly for embedded targets. Global planning
+is well served by crates such as [`pathfinding`](https://crates.io/crates/pathfinding); what runs
+in the control loop (following the plan, sequencing waypoints, generating smooth, limited
+trajectories) has no coherent `no_std` home in Rust today.
 
-[`estimate`](https://github.com/jbrodovsky/estimate) supplies the state, `orientate` produces
-setpoints, and [`regulate`](https://github.com/jbrodovsky/regulate) tracks them. The three share
-conventions (`no_std`, static dispatch, descriptive names, unchanged-on-error contracts) but not
-types, so each releases on its own schedule. For an arm, the same `Setpoint` feeds a joint-space
-controller.
-
-**Positioning:** the onboard half of guidance, done properly for embedded targets. Global
-planning is well served by crates such as [`pathfinding`](https://crates.io/crates/pathfinding)
-on a companion computer; what runs on the controller (following the plan, sequencing waypoints,
-generating smooth, limited trajectories, homing on a target) has no coherent `no_std` home in
-Rust today.
+**Companions:** [`estimate`](https://github.com/jbrodovsky/estimate) (state estimation) and
+[`regulate`](https://github.com/jbrodovsky/regulate) (control) follow the same conventions
+(`no_std`, static dispatch, descriptive names, unchanged-on-error contracts) but share no types,
+so each crate stands alone.
 
 ## Scope and non-goals
 
-Scope is **onboard guidance**: turning waypoints, trajectories and targets into bounded, finite
-setpoints, one step at a time, in any configuration space: vehicle positions (aircraft,
-multirotors, surface and underwater vessels, ground robots) and robot joint spaces.
+Scope is **online guidance**: turning waypoints, trajectories and targets into bounded, finite
+setpoints, one step at a time, for any state.
 
 Non-goals for v1, stated up front to prevent scope creep:
 
@@ -59,7 +48,7 @@ Non-goals for v1, stated up front to prevent scope creep:
 - State estimation. That is `estimate`'s job
 - Low-level control. That is `regulate`'s job; `orientate` stops at the setpoint
 - Optimization-based trajectory generation (minimum-snap with corridors, MPC-based guidance)
-- Autopilot modes and vehicle-specific mission logic
+- Domain-specific mission logic (autopilot modes, robot task planners)
 
 ## Design principles
 
@@ -94,7 +83,7 @@ and homing in `vehicle`), and **sequencing** (waypoint sequences over a plan).
 ```rust
 pub trait Guidance {
     type Scalar: RealField + Copy;      // f32 or f64
-    type State;                         // what the law reads: a configuration, a vehicle state
+    type State;                         // what the law reads: anything
     type Setpoint;                      // what it commands: Setpoint<T, N>, a course, an acceleration
     fn update(
         &mut self,

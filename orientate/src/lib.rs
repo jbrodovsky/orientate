@@ -2,8 +2,8 @@
 //!
 //! Guidance turns a plan into setpoints: given where a system is and where it should go, it
 //! computes the reference the controller tracks next. The core works in an $N$-dimensional
-//! configuration space, `nalgebra::SVector<T, N>`: a vehicle position ($N = 2$ or $3$) or the
-//! joint angles of a robot arm ($N = 6$ or $7$). It is `no_std`, never allocates and never
+//! configuration space, `nalgebra::SVector<T, N>`, whatever its axes mean: positions, joint
+//! angles, or any other vector of coordinates. It is `no_std`, never allocates and never
 //! panics, so the same code runs in a simulation and on a microcontroller.
 //!
 //! **Status:** pre-release. The contracts are in place; guidance laws arrive as laid out in the

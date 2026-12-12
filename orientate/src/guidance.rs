@@ -6,10 +6,10 @@
 //! s_k = g\left( x_k, \Delta t_k \right)
 //! ```
 //!
-//! where $x_k$ is what the law reads (a configuration, a vehicle state, a target track),
+//! where $x_k$ is whatever state the law reads,
 //! $\Delta t_k > 0$ is the time step and $s_k$ is the setpoint a controller tracks. Laws in the
-//! core work in an $N$-dimensional configuration space and return [`Setpoint`]; vehicle laws
-//! return their own setpoint types (course, lateral acceleration).
+//! core work in an $N$-dimensional configuration space and return [`Setpoint`]; a law with a
+//! different output defines its own setpoint type.
 //!
 //! # Examples
 //!
@@ -104,7 +104,7 @@ use crate::GuidanceError;
 pub trait Guidance {
     /// The real scalar, `f32` or `f64`.
     type Scalar: RealField + Copy;
-    /// What the law reads each step: a configuration, a vehicle state or a target track.
+    /// What the law reads each step. The trait puts no constraint on it.
     type State;
     /// What the law commands: [`Setpoint`] for configuration-space laws.
     type Setpoint;

@@ -1,15 +1,11 @@
 # orientate
 
 Guidance in Rust, written the way the math is written: waypoints, trajectories and guidance laws
-over an $N$-dimensional configuration space, for vehicles and robot arms alike.
+that don't care what the state is.
 
-Guidance turns a plan into setpoints. The core works on configurations
-$q \in \mathbb{R}^N$ (a vehicle position, the joint angles of an arm) and returns a position
-with velocity and acceleration feedforward for a controller to track. Vehicle laws, such as
-line-of-sight path following and proportional navigation, build on that core and feed
-[`regulate`](https://github.com/jbrodovsky/regulate) from a state estimated by
-[`estimate`](https://github.com/jbrodovsky/estimate). The core is `no_std`, never allocates and
-never panics.
+Guidance turns a plan into setpoints. The core works on configurations $q \in \mathbb{R}^N$,
+whatever their axes mean, and returns a position with velocity and acceleration feedforward for
+a controller to track. The core is `no_std`, never allocates and never panics.
 
 !!! warning "Status: pre-release"
     Not yet published. The contracts (`Guidance`, `Setpoint`, `Waypoint`, `Trajectory`) are in
