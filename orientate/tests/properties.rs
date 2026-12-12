@@ -5,8 +5,25 @@ mod common;
 
 use common::{any_scalar, any_vector, call_checking_unchanged_on_err, finite_vector, is_finite, positive_scalar};
 use nalgebra::SVector;
+use orientate::time_scaling::{MinimumJerk, TimeScaling, Trapezoidal};
 use orientate::{GuidanceError, Setpoint, Trajectory, TrajectoryPoint, Waypoint};
 use proptest::prelude::*;
+
+/// Checks a built time scaling: a finite duration $T > 0$, and finite samples at `time` and at
+/// `fraction` of the way through, or `NonFinite` for a non-finite time.
+fn check_time_scaling(scaling: &impl TimeScaling<Scalar = f64>, time: f64, fraction: f64) -> Result<(), TestCaseError> {
+    let duration = scaling.duration();
+    prop_assert!(duration.is_finite() && duration > 0.0);
+    for time in [time, duration * fraction] {
+        match scaling.sample(time) {
+            Ok(sample) => {
+                prop_assert!(sample.value.is_finite() && sample.rate.is_finite() && sample.acceleration.is_finite());
+            }
+            Err(error) => prop_assert!(error == GuidanceError::NonFinite && !time.is_finite()),
+        }
+    }
+    Ok(())
+}
 
 proptest! {
     /// A waypoint either builds with every invariant holding, or reports why it can't.
@@ -72,6 +89,31 @@ proptest! {
             prop_assert!(point.time.is_finite() && point.setpoint.is_finite());
         }
         prop_assert!(trajectory.duration().is_none_or(f64::is_finite));
+    }
+
+    /// A time scaling either builds and samples finite values for every finite time, or reports
+    /// why it can't, from any limits including subnormals and extremes.
+    #[test]
+    fn time_scalings_are_finite_or_rejected(
+        first in any_scalar(),
+        second in any_scalar(),
+        time in any_scalar(),
+        fraction in 0.0..1.0_f64,
+    ) {
+        let results = [
+            MinimumJerk::new(first).map(|scaling| check_time_scaling(&scaling, time, fraction)),
+            MinimumJerk::with_limits(first, second).map(|scaling| check_time_scaling(&scaling, time, fraction)),
+            Trapezoidal::new(first, second).map(|scaling| check_time_scaling(&scaling, time, fraction)),
+        ];
+        for result in results {
+            match result {
+                Ok(check) => check?,
+                Err(error) => prop_assert!(matches!(
+                    error,
+                    GuidanceError::NonFinite | GuidanceError::InvalidParameter
+                )),
+            }
+        }
     }
 
     /// A full trajectory reports its capacity and changes nothing.

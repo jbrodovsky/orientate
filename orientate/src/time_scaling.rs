@@ -39,9 +39,9 @@ use crate::validate::{finite, positive};
 pub struct TimeScalingSample<T: RealField + Copy> {
     /// The path parameter $s \in [0, 1]$.
     pub value: T,
-    /// Its rate $\dot{s}$, in 1/s.
+    /// Its rate $\dot{s}$, in $1/\text{s}$.
     pub rate: T,
-    /// Its acceleration $\ddot{s}$, in 1/s².
+    /// Its acceleration $\ddot{s}$, in $1/\text{s}^2$.
     pub acceleration: T,
 }
 
@@ -126,6 +126,11 @@ fn constant<T: RealField + Copy>(value: f64) -> T {
     nalgebra::convert(value)
 }
 
+/// The minimum-jerk peak acceleration times the squared duration, $\ddot{s}_{\max} T^2 = 10\sqrt{3}/3$.
+fn minimum_jerk_peak_acceleration_coefficient<T: RealField + Copy>() -> T {
+    constant::<T>(10.0) * constant::<T>(3.0).sqrt() / constant::<T>(3.0)
+}
+
 /// The minimum-jerk (quintic) time scaling.
 ///
 /// With $\tau = t / T$:
@@ -169,7 +174,8 @@ impl<T: RealField + Copy> MinimumJerk<T> {
     /// # Errors
     ///
     /// [`GuidanceError::NonFinite`] if `duration` is a NaN or $\pm\infty$, and
-    /// [`GuidanceError::InvalidParameter`] if it is not $> 0$.
+    /// [`GuidanceError::InvalidParameter`] if it is not $> 0$ or is so short that the peak
+    /// acceleration $\ddot{s}_{\max} = 10\sqrt{3} / (3T^2)$ overflows.
     ///
     /// # Examples
     ///
@@ -180,9 +186,12 @@ impl<T: RealField + Copy> MinimumJerk<T> {
     /// assert_eq!(MinimumJerk::new(0.0), Err(GuidanceError::InvalidParameter));
     /// ```
     pub fn new(duration: T) -> Result<Self, GuidanceError> {
-        Ok(Self {
-            duration: positive(duration)?,
-        })
+        let duration = positive(duration)?;
+        let peak_acceleration = minimum_jerk_peak_acceleration_coefficient::<T>() / (duration * duration);
+        if !peak_acceleration.is_finite() {
+            return Err(GuidanceError::InvalidParameter);
+        }
+        Ok(Self { duration })
     }
 
     /// Creates the fastest scaling within rate and acceleration limits.
@@ -193,8 +202,8 @@ impl<T: RealField + Copy> MinimumJerk<T> {
     ///
     /// # Arguments
     ///
-    /// * `max_rate` - The limit $\dot{s}_{\max} > 0$, in 1/s.
-    /// * `max_acceleration` - The limit $\ddot{s}_{\max} > 0$, in 1/s².
+    /// * `max_rate` - The limit $\dot{s}_{\max} > 0$, in $1/\text{s}$.
+    /// * `max_acceleration` - The limit $\ddot{s}_{\max} > 0$, in $1/\text{s}^2$.
     ///
     /// # Returns
     ///
@@ -203,7 +212,8 @@ impl<T: RealField + Copy> MinimumJerk<T> {
     /// # Errors
     ///
     /// [`GuidanceError::NonFinite`] if a limit is a NaN or $\pm\infty$, and
-    /// [`GuidanceError::InvalidParameter`] if a limit is not $> 0$.
+    /// [`GuidanceError::InvalidParameter`] if a limit is not $> 0$, or is so small or so large
+    /// that $T$ is out of range (it overflows, or [`MinimumJerk::new`] rejects it).
     ///
     /// # Examples
     ///
@@ -217,9 +227,13 @@ impl<T: RealField + Copy> MinimumJerk<T> {
     /// ```
     pub fn with_limits(max_rate: T, max_acceleration: T) -> Result<Self, GuidanceError> {
         let rate_bound = constant::<T>(15.0 / 8.0) / positive(max_rate)?;
-        let peak_acceleration_coefficient = constant::<T>(10.0) * constant::<T>(3.0).sqrt() / constant::<T>(3.0);
-        let acceleration_bound = (peak_acceleration_coefficient / positive(max_acceleration)?).sqrt();
-        Self::new(rate_bound.max(acceleration_bound))
+        let acceleration_bound =
+            (minimum_jerk_peak_acceleration_coefficient::<T>() / positive(max_acceleration)?).sqrt();
+        let duration = rate_bound.max(acceleration_bound);
+        if !duration.is_finite() {
+            return Err(GuidanceError::InvalidParameter);
+        }
+        Self::new(duration)
     }
 }
 
@@ -238,13 +252,21 @@ impl<T: RealField + Copy> TimeScaling for MinimumJerk<T> {
         if time >= self.duration {
             return Ok(TimeScalingSample::at_rest(T::one()));
         }
-        let tau = time / self.duration;
-        let (tau2, tau3) = (tau * tau, tau * tau * tau);
-        let c = constant::<T>;
+        let normalized_time = time / self.duration;
+        let normalized_time_squared = normalized_time * normalized_time;
+        let normalized_time_cubed = normalized_time_squared * normalized_time;
         Ok(TimeScalingSample {
-            value: tau3 * (c(10.0) - c(15.0) * tau + c(6.0) * tau2),
-            rate: tau2 * (c(30.0) - c(60.0) * tau + c(30.0) * tau2) / self.duration,
-            acceleration: tau * (c(60.0) - c(180.0) * tau + c(120.0) * tau2) / (self.duration * self.duration),
+            value: normalized_time_cubed
+                * (constant::<T>(10.0) - constant::<T>(15.0) * normalized_time
+                    + constant::<T>(6.0) * normalized_time_squared),
+            rate: normalized_time_squared
+                * (constant::<T>(30.0) - constant::<T>(60.0) * normalized_time
+                    + constant::<T>(30.0) * normalized_time_squared)
+                / self.duration,
+            acceleration: normalized_time
+                * (constant::<T>(60.0) - constant::<T>(180.0) * normalized_time
+                    + constant::<T>(120.0) * normalized_time_squared)
+                / (self.duration * self.duration),
         })
     }
 }
@@ -265,7 +287,9 @@ impl<T: RealField + Copy> TimeScaling for MinimumJerk<T> {
 /// \end{cases}
 /// ```
 ///
-/// The duration is $T = 2 t_a + t_c$, the shortest possible under both limits.
+/// The duration is $T = 2 t_a + t_c$, the shortest possible under both limits. $t_c$ is clamped
+/// at zero, because near $\dot{s}_{\max}^2 = \ddot{s}_{\max}$ rounding can make it slightly
+/// negative.
 ///
 /// # Examples
 ///
@@ -290,8 +314,8 @@ impl<T: RealField + Copy> Trapezoidal<T> {
     ///
     /// # Arguments
     ///
-    /// * `max_rate` - The limit $\dot{s}_{\max} > 0$, in 1/s.
-    /// * `max_acceleration` - The limit $\ddot{s}_{\max} > 0$, in 1/s².
+    /// * `max_rate` - The limit $\dot{s}_{\max} > 0$, in $1/\text{s}$.
+    /// * `max_acceleration` - The limit $\ddot{s}_{\max} > 0$, in $1/\text{s}^2$.
     ///
     /// # Returns
     ///
@@ -300,7 +324,8 @@ impl<T: RealField + Copy> Trapezoidal<T> {
     /// # Errors
     ///
     /// [`GuidanceError::NonFinite`] if a limit is a NaN or $\pm\infty$, and
-    /// [`GuidanceError::InvalidParameter`] if a limit is not $> 0$.
+    /// [`GuidanceError::InvalidParameter`] if a limit is not $> 0$, or is so small that the
+    /// duration $T$ overflows.
     ///
     /// # Examples
     ///
@@ -316,16 +341,20 @@ impl<T: RealField + Copy> Trapezoidal<T> {
         let max_rate = positive(max_rate)?;
         let acceleration = positive(max_acceleration)?;
         let (peak_rate, cruise_time) = if max_rate * max_rate <= acceleration {
-            (max_rate, T::one() / max_rate - max_rate / acceleration)
+            (max_rate, (T::one() / max_rate - max_rate / acceleration).max(T::zero()))
         } else {
             (acceleration.sqrt(), T::zero())
         };
-        Ok(Self {
+        let scaling = Self {
             acceleration,
             peak_rate,
             acceleration_time: peak_rate / acceleration,
             cruise_time,
-        })
+        };
+        if !scaling.duration().is_finite() {
+            return Err(GuidanceError::InvalidParameter);
+        }
+        Ok(scaling)
     }
 }
 
@@ -470,6 +499,36 @@ mod tests {
         assert_eq!(MinimumJerk::with_limits(1.0, f64::NAN), Err(GuidanceError::NonFinite));
         assert_eq!(Trapezoidal::new(1.0, 0.0), Err(GuidanceError::InvalidParameter));
         assert_eq!(Trapezoidal::new(f64::INFINITY, 1.0), Err(GuidanceError::NonFinite));
+    }
+
+    #[test]
+    fn rejects_durations_whose_derivatives_overflow() {
+        // T^2 underflows to zero, so the acceleration would be 0/0 or infinite.
+        assert_eq!(MinimumJerk::new(1e-30_f32), Err(GuidanceError::InvalidParameter));
+        assert_eq!(MinimumJerk::new(1e-310), Err(GuidanceError::InvalidParameter));
+        // A rate limit so small that T = 15 / (8 max_rate) overflows.
+        assert_eq!(
+            MinimumJerk::with_limits(1e-310, 1.0),
+            Err(GuidanceError::InvalidParameter)
+        );
+        // A rate limit so small that the cruise time 1 / max_rate overflows.
+        assert_eq!(Trapezoidal::new(1e-39_f32, 1.0), Err(GuidanceError::InvalidParameter));
+        assert_eq!(Trapezoidal::new(1e-310, 1.0), Err(GuidanceError::InvalidParameter));
+        // Short but representable durations still sample finite values.
+        let short = MinimumJerk::new(1e-6_f32).unwrap();
+        let sample = short.sample(0.2e-6).unwrap();
+        assert!(sample.rate.is_finite() && sample.acceleration.is_finite());
+    }
+
+    #[test]
+    fn cruise_time_is_never_negative() {
+        // Here max_rate^2 <= max_acceleration, yet 1/max_rate - max_rate/max_acceleration rounds
+        // to -2.2e-16.
+        let scaling = Trapezoidal::new(0.792_431_127_318_358_2, 0.627_947_091_543_044).unwrap();
+        assert!(scaling.cruise_time >= 0.0);
+        assert!(scaling.duration() >= 2.0 * scaling.acceleration_time);
+        assert_boundaries(&scaling);
+        assert_derivatives_consistent(&scaling);
     }
 
     #[test]
