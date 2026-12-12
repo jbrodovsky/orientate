@@ -9,8 +9,9 @@ use crate::GuidanceError;
 ///
 /// # Invariant
 ///
-/// `len <= CAP`. Entries at `len..CAP` hold the filler value and are never exposed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// `len <= CAP`. Entries at `len..CAP` hold the filler value, or stale entries after
+/// [`FixedVec::clear`], and are never exposed: equality and `Debug` see only the filled entries.
+#[derive(Clone, Copy)]
 pub(crate) struct FixedVec<E: Copy, const CAP: usize> {
     entries: [E; CAP],
     len: usize,
@@ -52,6 +53,20 @@ impl<E: Copy, const CAP: usize> FixedVec<E, CAP> {
     }
 }
 
+impl<E: Copy + PartialEq, const CAP: usize> PartialEq for FixedVec<E, CAP> {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl<E: Copy + Eq, const CAP: usize> Eq for FixedVec<E, CAP> {}
+
+impl<E: Copy + core::fmt::Debug, const CAP: usize> core::fmt::Debug for FixedVec<E, CAP> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.debug_list().entries(self.as_slice()).finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::FixedVec;
@@ -83,5 +98,19 @@ mod tests {
         assert_eq!(store.as_slice().len(), 0);
         store.push(8).unwrap();
         assert_eq!(store.as_slice(), &[8]);
+    }
+
+    #[test]
+    fn hidden_slots_take_no_part_in_equality_or_debug() {
+        let mut cleared = FixedVec::<u8, 2>::new(0);
+        cleared.push(7).unwrap();
+        cleared.clear();
+        assert_eq!(cleared, FixedVec::new(0));
+        assert_eq!(format!("{cleared:?}"), "[]");
+        let mut refilled = FixedVec::<u8, 2>::new(9);
+        refilled.push(1).unwrap();
+        cleared.push(1).unwrap();
+        assert_eq!(cleared, refilled);
+        assert_eq!(format!("{refilled:?}"), "[1]");
     }
 }

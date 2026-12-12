@@ -51,8 +51,8 @@ proptest! {
         prop_assert_eq!(result.is_err(), !is_finite(&query));
     }
 
-    /// Pushing any sequence keeps the trajectory finite, ordered and within capacity, and every
-    /// rejected push leaves it unchanged.
+    /// Pushing any sequence keeps the trajectory finite, ordered and within capacity with a
+    /// finite duration, and every rejected push leaves it unchanged.
     #[test]
     fn trajectory_keeps_its_invariant(
         pushes in proptest::collection::vec((any_scalar(), any_vector::<2>()), 0..24),
@@ -71,6 +71,7 @@ proptest! {
         for point in trajectory.points() {
             prop_assert!(point.time.is_finite() && point.setpoint.is_finite());
         }
+        prop_assert!(trajectory.duration().is_none_or(f64::is_finite));
     }
 
     /// A full trajectory reports its capacity and changes nothing.

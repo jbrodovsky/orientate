@@ -196,11 +196,13 @@ impl<T: RealField + Copy, const N: usize> Waypoint<T, N> {
     /// Checks whether a configuration is within the acceptance radius.
     ///
     /// ```math
-    /// \lVert q - q_i \rVert \le R
+    /// \frac{\lVert q - q_i \rVert}{R} \le 1
     /// ```
     ///
     /// The norm is Euclidean. For mixed units (radians and meters on one arm), scale the axes
-    /// before building waypoints.
+    /// before building waypoints. Dividing by $R$ before the norm means the squared norm can only
+    /// overflow when $q$ is already outside the radius, so the answer is right for every finite
+    /// input.
     ///
     /// # Arguments
     ///
@@ -227,7 +229,8 @@ impl<T: RealField + Copy, const N: usize> Waypoint<T, N> {
     /// ```
     pub fn is_reached(&self, configuration: &SVector<T, N>) -> Result<bool, GuidanceError> {
         finite_vector(configuration)?;
-        Ok((configuration - self.configuration).norm() <= self.acceptance_radius)
+        let offset = configuration - self.configuration;
+        Ok(offset.unscale(self.acceptance_radius).norm() <= T::one())
     }
 }
 
@@ -394,6 +397,11 @@ mod tests {
         let waypoint = Waypoint::new(Vector2::new(1.0, 1.0), 1.0).unwrap();
         assert_eq!(waypoint.is_reached(&Vector2::new(2.0, 1.0)), Ok(true));
         assert_eq!(waypoint.is_reached(&Vector2::new(2.001, 1.0)), Ok(false));
+        let large = Waypoint::new(SVector::<f32, 3>::zeros(), 1e21).unwrap();
+        assert_eq!(large.is_reached(&SVector::<f32, 3>::new(1e20, 0.0, 0.0)), Ok(true));
+        assert_eq!(large.is_reached(&SVector::<f32, 3>::new(1e22, 0.0, 0.0)), Ok(false));
+        let far = Waypoint::new(SVector::<f32, 3>::repeat(-3e38), 1.0).unwrap();
+        assert_eq!(far.is_reached(&SVector::<f32, 3>::repeat(3e38)), Ok(false));
         assert_eq!(
             waypoint.is_reached(&Vector2::new(f64::NAN, 1.0)),
             Err(GuidanceError::NonFinite)

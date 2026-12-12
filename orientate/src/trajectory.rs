@@ -85,8 +85,8 @@ impl<T: RealField + Copy, const N: usize> TrajectoryPoint<T, N> {
 ///
 /// # Invariant
 ///
-/// Every stored time and setpoint is finite, and $t_0 < t_1 < \dots < t_{n-1}$ with
-/// $n \le$ `CAP`.
+/// Every stored time and setpoint is finite, $t_0 < t_1 < \dots < t_{n-1}$ with
+/// $n \le$ `CAP`, and the span $t_{n-1} - t_0$ is finite.
 ///
 /// # Examples
 ///
@@ -184,8 +184,9 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Trajectory<T, N, CAP
     /// # Errors
     ///
     /// [`GuidanceError::NonFinite`] if the time or setpoint contains a NaN or $\pm\infty$,
-    /// [`GuidanceError::InvalidParameter`] if the time is not later than the last stored time,
-    /// and [`GuidanceError::CapacityExceeded`] if the trajectory already holds `CAP` samples. On
+    /// [`GuidanceError::InvalidParameter`] if the time is not later than the last stored time or
+    /// is so far after the first that the span $t - t_0$ overflows, and
+    /// [`GuidanceError::CapacityExceeded`] if the trajectory already holds `CAP` samples. On
     /// `Err` the trajectory is unchanged.
     ///
     /// # Examples
@@ -208,6 +209,10 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Trajectory<T, N, CAP
             return Err(GuidanceError::NonFinite);
         }
         if self.points.last().is_some_and(|last| time <= last.time) {
+            return Err(GuidanceError::InvalidParameter);
+        }
+        let first = self.points.as_slice().first();
+        if first.is_some_and(|first| !(time - first.time).is_finite()) {
             return Err(GuidanceError::InvalidParameter);
         }
         self.points.push(point)
@@ -285,7 +290,8 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Trajectory<T, N, CAP
     ///
     /// # Returns
     ///
-    /// $t_{n-1} - t_0$, or `None` if the trajectory is empty. A single sample gives zero.
+    /// $t_{n-1} - t_0$, always finite, or `None` if the trajectory is empty. A single sample
+    /// gives zero.
     ///
     /// # Examples
     ///
@@ -331,8 +337,8 @@ mod tests {
     use crate::{GuidanceError, Setpoint};
     use nalgebra::Vector2;
 
-    fn sample(time: f64, x: f64) -> TrajectoryPoint<f64, 2> {
-        TrajectoryPoint::new(time, Setpoint::hold(Vector2::new(x, 0.0)))
+    fn sample(time: f64, position: f64) -> TrajectoryPoint<f64, 2> {
+        TrajectoryPoint::new(time, Setpoint::hold(Vector2::new(position, 0.0)))
     }
 
     #[test]
@@ -391,5 +397,28 @@ mod tests {
             .push(TrajectoryPoint::new(0.0, Setpoint::hold(nalgebra::Vector1::new(0.0))))
             .unwrap();
         assert_eq!(trajectory.len(), 1);
+    }
+
+    #[test]
+    fn span_that_overflows_is_rejected() {
+        let mut trajectory = Trajectory::<f64, 2, 3>::new();
+        trajectory.push(sample(-1e308, 0.0)).unwrap();
+        trajectory.push(sample(0.0, 0.0)).unwrap();
+        let before = trajectory;
+        assert_eq!(
+            trajectory.push(sample(1e308, 0.0)),
+            Err(GuidanceError::InvalidParameter)
+        );
+        assert_eq!(trajectory, before);
+        assert_eq!(trajectory.duration(), Some(1e308));
+    }
+
+    #[test]
+    fn cleared_trajectory_equals_a_new_one() {
+        let mut trajectory = Trajectory::<f64, 2, 2>::new();
+        trajectory.push(sample(5.0, 1.0)).unwrap();
+        trajectory.clear();
+        assert_eq!(trajectory, Trajectory::new());
+        assert!(!format!("{trajectory:?}").contains("5.0"));
     }
 }
