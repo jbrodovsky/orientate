@@ -57,7 +57,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum GuidanceError {
-    /// A NaN or ±∞ appeared in an input, a parameter or the guidance state.
+    /// A NaN or $\pm\infty$ appeared in an input, a parameter or the guidance state.
     NonFinite,
     /// A parameter is outside its valid range.
     ///

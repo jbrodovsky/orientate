@@ -14,6 +14,7 @@ use orientate_sim::plant::DoubleIntegrator;
 ///
 /// The setpoint returned by `update` is for the current time; the law then advances its clock by
 /// the time step.
+#[derive(Debug)]
 struct MinimumJerk<const N: usize> {
     start: SVector<f64, N>,
     goal: SVector<f64, N>,
@@ -26,15 +27,22 @@ impl<const N: usize> Guidance for MinimumJerk<N> {
     type State = SVector<f64, N>;
     type Setpoint = Setpoint<f64, N>;
 
-    fn update(&mut self, _configuration: &SVector<f64, N>, time_step: f64) -> Result<Setpoint<f64, N>, GuidanceError> {
-        if time_step <= 0.0 || time_step.is_nan() {
+    fn update(&mut self, configuration: &SVector<f64, N>, time_step: f64) -> Result<Setpoint<f64, N>, GuidanceError> {
+        if !time_step.is_finite() || !configuration.iter().all(|component| component.is_finite()) {
+            return Err(GuidanceError::NonFinite);
+        }
+        if time_step <= 0.0 {
             return Err(GuidanceError::InvalidParameter);
         }
-        let tau = (self.time / self.duration).min(1.0);
+        let normalized_time = (self.time / self.duration).min(1.0);
         self.time += time_step;
-        let shape = 10.0 * tau.powi(3) - 15.0 * tau.powi(4) + 6.0 * tau.powi(5);
-        let shape_rate = (30.0 * tau.powi(2) - 60.0 * tau.powi(3) + 30.0 * tau.powi(4)) / self.duration;
-        let shape_acceleration = (60.0 * tau - 180.0 * tau.powi(2) + 120.0 * tau.powi(3)) / self.duration.powi(2);
+        let shape = 10.0 * normalized_time.powi(3) - 15.0 * normalized_time.powi(4) + 6.0 * normalized_time.powi(5);
+        let shape_rate = (30.0 * normalized_time.powi(2) - 60.0 * normalized_time.powi(3)
+            + 30.0 * normalized_time.powi(4))
+            / self.duration;
+        let shape_acceleration = (60.0 * normalized_time - 180.0 * normalized_time.powi(2)
+            + 120.0 * normalized_time.powi(3))
+            / self.duration.powi(2);
         let displacement = self.goal - self.start;
         Ok(Setpoint::new(
             self.start + displacement * shape,
@@ -48,9 +56,32 @@ impl<const N: usize> Guidance for MinimumJerk<N> {
     }
 }
 
+/// Checks the input half of the `Guidance` contract: a non-finite state or time step returns
+/// `NonFinite`, a finite time step that is not $> 0$ returns `InvalidParameter`, and a rejected
+/// call leaves the law unchanged (compared through `Debug`).
+fn assert_rejects_bad_input<G, const N: usize>(law: &mut G, state: &SVector<f64, N>)
+where
+    G: Guidance<Scalar = f64, State = SVector<f64, N>, Setpoint = Setpoint<f64, N>> + core::fmt::Debug,
+{
+    let before = format!("{law:?}");
+    let cases = [
+        (SVector::repeat(f64::NAN), 0.01, GuidanceError::NonFinite),
+        (SVector::repeat(f64::NEG_INFINITY), 0.01, GuidanceError::NonFinite),
+        (*state, f64::NAN, GuidanceError::NonFinite),
+        (*state, f64::INFINITY, GuidanceError::NonFinite),
+        (*state, 0.0, GuidanceError::InvalidParameter),
+        (*state, -0.01, GuidanceError::InvalidParameter),
+    ];
+    for (bad_state, time_step, expected) in cases {
+        assert_eq!(law.update(&bad_state, time_step), Err(expected));
+        assert_eq!(format!("{law:?}"), before, "a rejected update changed the law");
+    }
+}
+
 /// Runs any configuration-space law against the plant with a PD tracker and returns the metrics.
 ///
-/// Generic over the law, so every configuration-space law in v0.2 can reuse it.
+/// Generic over the law, so every configuration-space law in v0.2 can reuse it. Checks the
+/// input contract with [`assert_rejects_bad_input`] before the run.
 fn run<G, const N: usize>(
     law: &mut G,
     plant: &mut DoubleIntegrator<f64, N>,
@@ -58,8 +89,9 @@ fn run<G, const N: usize>(
     steps: u32,
 ) -> Result<TrackingMetrics<f64>, GuidanceError>
 where
-    G: Guidance<Scalar = f64, State = SVector<f64, N>, Setpoint = Setpoint<f64, N>>,
+    G: Guidance<Scalar = f64, State = SVector<f64, N>, Setpoint = Setpoint<f64, N>> + core::fmt::Debug,
 {
+    assert_rejects_bad_input(law, plant.position());
     let (position_gain, velocity_gain) = (25.0, 10.0);
     let mut metrics = TrackingMetrics::new();
     for _ in 0..steps {

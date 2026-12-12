@@ -28,8 +28,11 @@
 //!     type State = Vector2<f64>;
 //!     type Setpoint = Setpoint<f64, 2>;
 //!
-//!     fn update(&mut self, _state: &Vector2<f64>, time_step: f64) -> Result<Setpoint<f64, 2>, GuidanceError> {
-//!         if !(time_step > 0.0) {
+//!     fn update(&mut self, state: &Vector2<f64>, time_step: f64) -> Result<Setpoint<f64, 2>, GuidanceError> {
+//!         if !time_step.is_finite() || !state.iter().all(|component| component.is_finite()) {
+//!             return Err(GuidanceError::NonFinite);
+//!         }
+//!         if time_step <= 0.0 {
 //!             return Err(GuidanceError::InvalidParameter);
 //!         }
 //!         Ok(Setpoint::hold(self.configuration))
@@ -42,6 +45,7 @@
 //! let setpoint = law.update(&Vector2::zeros(), 0.01)?;
 //! assert_eq!(setpoint.position, Vector2::new(1.0, 2.0));
 //! assert_eq!(law.update(&Vector2::zeros(), 0.0), Err(GuidanceError::InvalidParameter));
+//! assert_eq!(law.update(&Vector2::zeros(), f64::NAN), Err(GuidanceError::NonFinite));
 //! # Ok::<(), GuidanceError>(())
 //! ```
 
@@ -55,8 +59,8 @@ use crate::GuidanceError;
 ///
 /// # For implementors
 ///
-/// - Return [`GuidanceError::InvalidParameter`] for a time step that is not $> 0$, and
-///   [`GuidanceError::NonFinite`] for a NaN or $\pm\infty$ in the state.
+/// - Return [`GuidanceError::NonFinite`] for a NaN or $\pm\infty$ in the state or the time
+///   step, and [`GuidanceError::InvalidParameter`] for a finite time step that is not $> 0$.
 /// - A call that returns `Err` leaves the law's state bit-identical (see [`crate::error`]).
 /// - Every returned setpoint is finite and within the law's configured limits.
 ///
@@ -80,7 +84,10 @@ use crate::GuidanceError;
 ///     type Setpoint = Setpoint<f64, 3>;
 ///
 ///     fn update(&mut self, configuration: &Vector3<f64>, time_step: f64) -> Result<Setpoint<f64, 3>, GuidanceError> {
-///         if !(time_step > 0.0) {
+///         if !time_step.is_finite() {
+///             return Err(GuidanceError::NonFinite);
+///         }
+///         if time_step <= 0.0 {
 ///             return Err(GuidanceError::InvalidParameter);
 ///         }
 ///         let error = self.goal - configuration;
@@ -122,8 +129,8 @@ pub trait Guidance {
     ///
     /// # Errors
     ///
-    /// [`GuidanceError::InvalidParameter`] if `time_step` is not $> 0$,
-    /// [`GuidanceError::NonFinite`] if the state contains a NaN or $\pm\infty$, and any
+    /// [`GuidanceError::NonFinite`] if the state or `time_step` contains a NaN or $\pm\infty$,
+    /// [`GuidanceError::InvalidParameter`] if `time_step` is finite and not $> 0$, and any
     /// law-specific error. On `Err` the law's state is unchanged.
     ///
     /// # Examples
