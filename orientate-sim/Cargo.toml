@@ -1,6 +1,6 @@
 [package]
 name = "orientate-sim"
-description = "Desktop guidance simulation for orientate: vehicles, missions, wind and current, and tracking metrics."
+description = "Desktop guidance simulation for orientate: plants, disturbances and tracking metrics."
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
@@ -12,6 +12,7 @@ publish = false
 
 [dependencies]
 orientate = { path = "../orientate" }
+nalgebra = { workspace = true }
 
 [lints]
 workspace = true

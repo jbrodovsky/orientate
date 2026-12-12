@@ -1,6 +1,6 @@
 [package]
 name = "orientate"
-description = "Embedded GNC guidance and path following in Rust: waypoints, LOS, pure pursuit, proportional navigation."
+description = "Embedded guidance in Rust over an N-dimensional configuration space: waypoints, trajectories, path following and homing for vehicles and robot arms."
 readme = "../README.md"
 version.workspace = true
 authors.workspace = true
@@ -13,12 +13,20 @@ rust-version.workspace = true
 
 [features]
 default = ["std"]
-# `std` support for desktop use. Empty until the first guidance law lands; it exists now so
-# downstream feature selections never break. There is no `alloc` feature: the core never
-# allocates, and missions and trajectories use fixed-capacity storage.
-std = []
-# Float math for `no_std` targets.
-libm = []
+# `std` support for desktop use: nalgebra's float math uses the platform's. There is no
+# `alloc` feature: the core never allocates, and missions and trajectories use fixed-capacity
+# storage.
+std = ["nalgebra/std"]
+
+[dependencies]
+# Public dependency: vectors and the `RealField` scalar bound appear in signatures. See
+# docs/design.md ("Public dependencies").
+# `libm` is always on: without `std` or `libm`, `f32` and `f64` don't implement `RealField`, so a
+# `no_std` build would compile but be unusable. With `std` on, the platform math is used.
+nalgebra = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
 
 [lints]
 workspace = true

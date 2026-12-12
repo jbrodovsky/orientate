@@ -1,73 +1,113 @@
 # orientate
 
-Embedded GNC guidance and path following in Rust, written the way the math is written.
+Guidance in Rust, written the way the math is written: waypoints, trajectories and guidance laws
+that don't care what the state is.
 
-> **Status:** placeholder, not yet published. The workspace, CI, lint policy and design
-> philosophy are in place; the crate builds for desktop and bare-metal targets, but no guidance
-> law is implemented yet. See the [roadmap](#roadmap).
+> **Status:** pre-release, not yet published. The contracts (`Guidance`, `Setpoint`,
+> `Waypoint`, `Trajectory`) are in place and the core builds for desktop and bare-metal
+> targets; no guidance law is implemented yet. See the [roadmap](#roadmap).
 
 ## Thesis
 
-**orientate** is the guidance layer of an open GNC stack, written the way the math is written. Guidance turns a mission into setpoints: given where the vehicle is and where it should go, it computes the course, heading, acceleration or position command for the next step. Guidance laws never know what vehicle they steer; a line-of-sight law is the same code on a boat, a rover and a fixed-wing aircraft. One `no_std`, allocation-free, panic-free API runs from a desktop simulation to a flight controller.
+**orientate** turns a plan into setpoints, one step at a time. Given where a system is and where
+it should go, a guidance law computes the reference a controller tracks next.
 
-It sits between its two companions:
+That math doesn't care what the state means. A waypoint, a trajectory, a trapezoidal velocity
+profile or a minimum-jerk blend is the same whether the coordinates are a position, the joint
+angles of an arm or any other set of axes. So the core is generic over the state and over the
+scalar (`f32` or `f64`), and the `Guidance` trait puts no constraint on what a law reads. One
+`no_std`, allocation-free, panic-free API runs from a desktop simulation to a microcontroller.
 
-```
-estimate  ──  where am I?          state estimate
-orientate ──  where should I go?   setpoints
-regulate  ──  what do I command?   actuator commands
-```
+Domain-specific laws (vehicle path following and homing) come later, in their own module, built
+on the generic core rather than shaping it.
 
-[`estimate`](https://github.com/jbrodovsky/estimate) supplies the vehicle state, `orientate` produces setpoints, and [`regulate`](https://github.com/jbrodovsky/regulate) tracks them. The three share conventions (`no_std`, static dispatch, descriptive names, unchanged-on-error contracts), so a full GNC loop is three crates calling each other with nothing in between.
+**Positioning:** the online half of guidance, done properly for embedded targets. Global planning
+is well served by crates such as [`pathfinding`](https://crates.io/crates/pathfinding); what runs
+in the control loop (following the plan, sequencing waypoints, generating smooth, limited
+trajectories) has no coherent `no_std` home in Rust today.
 
-**Positioning:** the onboard half of guidance, done properly for embedded targets. Global planning is well served by crates such as [`pathfinding`](https://crates.io/crates/pathfinding) on a companion computer; what runs on the flight controller (following the plan safely in wind, sequencing waypoints, homing on a target) has no coherent `no_std` home in Rust today.
+**Companions:** [`estimate`](https://github.com/jbrodovsky/estimate) (state estimation) and
+[`regulate`](https://github.com/jbrodovsky/regulate) (control) follow the same conventions
+(`no_std`, static dispatch, descriptive names, unchanged-on-error contracts) but share no types,
+so each crate stands alone.
 
 ## Scope and non-goals
 
-Scope is **onboard guidance**: turning waypoints, trajectories and targets into bounded, finite setpoints, one step at a time, for any vehicle: aircraft, multirotors, surface and underwater vessels, ground robots.
+Scope is **online guidance**: turning waypoints, trajectories and targets into bounded, finite
+setpoints, one step at a time, for any state.
 
 Non-goals for v1, stated up front to prevent scope creep:
 
-- Global graph planning (A*, D*, RRT, PRM). That runs on the companion computer, using the `pathfinding` crate; `orientate` follows the result
+- Global graph and sampling-based planning (A*, D*, RRT, PRM). That runs on the companion
+  computer; `orientate` follows the result
+- Inverse kinematics. Mapping a Cartesian goal to joint angles belongs in the arm's own crate;
+  `orientate` takes joint-space waypoints
+- Robot and vehicle dynamics models. Guidance is kinematic; dynamics belong in the controller or
+  the platform's crate, or in `orientate-sim` as examples
+- Collision checking. The planner guarantees a collision-free path; `orientate` follows it
 - State estimation. That is `estimate`'s job
 - Low-level control. That is `regulate`'s job; `orientate` stops at the setpoint
 - Optimization-based trajectory generation (minimum-snap with corridors, MPC-based guidance)
-- Vehicle-specific models and autopilot modes. These belong in downstream crates, or in `orientate-sim` as examples
+- Domain-specific mission logic (autopilot modes, robot task planners)
 
 ## Design principles
 
-1. **Math-first API.** Code reads like the equations, with descriptive names (`cross_track_error`, `lookahead_distance`, `navigation_constant`, `time_step`, not `e`, `delta`, `n`, `dt`). Each guidance law's rustdoc states its equation next to the code that implements it.
-2. **Embedded first, no heap.** The core is `no_std` and never allocates; missions and trajectories live in fixed-capacity storage chosen at compile time. CI builds it for `thumbv7em-none-eabihf` on every PR.
-3. **Safety first.** Every setpoint is finite and within its limits (turn rate, acceleration, speed). A NaN in a position or waypoint returns `GuidanceError::NonFinite` instead of steering the vehicle; a full mission returns `CapacityExceeded` instead of overwriting memory; and a step that returns `Err` leaves the guidance state unchanged, so the caller can hold the last setpoint or fall back to loiter.
-4. **Plain-data contracts.** `Waypoint` and `Trajectory` are the contract with the companion computer: plain, fixed-size data with no planner types attached, so they cross a serial link or a message bus unchanged.
-5. **Static dispatch.** Generic, monomorphized code; no `dyn Guidance`. Deterministic timing on the flight controller.
-6. **Correctness is verified, not claimed.** Every guidance law ships with tests against analytic results and simulated scenarios with wind, current and maneuvering targets.
+1. **Math-first API.** Code reads like the equations, with descriptive names
+   (`acceptance_radius`, `lookahead_distance`, `navigation_constant`, `time_step`, not `r`,
+   `delta`, `n`, `dt`). Each guidance law's rustdoc states its equation next to the code that
+   implements it.
+2. **Generic where the math is.** Configuration-space laws are written once for any $N$ and any
+   real scalar; only what is genuinely vehicle-specific lives in `vehicle`.
+3. **Embedded first, no heap.** The core is `no_std` and never allocates; trajectories and
+   waypoint sequences live in fixed-capacity storage chosen at compile time. CI builds it for
+   `thumbv7em-none-eabihf` on every PR.
+4. **Safety first.** Every setpoint is finite and within its limits. A NaN in a configuration or
+   waypoint returns `GuidanceError::NonFinite` instead of moving the system; a full trajectory
+   returns `CapacityExceeded` instead of overwriting memory; and a call that returns `Err` leaves
+   the guidance state unchanged, so the caller can hold the last setpoint or fall back.
+5. **Plain-data contracts.** `Waypoint`, `Trajectory` and `Setpoint` are the contract with the
+   companion computer and the controller: `Copy`, fixed-size data with no planner types
+   attached, so they cross a serial link or a message bus unchanged.
+6. **Static dispatch.** Generic, monomorphized code; no `dyn Guidance`. Deterministic timing on
+   the controller.
+7. **Correctness is verified, not claimed.** Every guidance law ships with tests against
+   analytic results and simulated closed-loop scenarios.
 
 ## Architecture
 
-Three layers, each depending only on the one below: **contracts** (waypoints, trajectories), **guidance laws** (path following, proportional navigation), and **missions** (sequencing guidance laws over a plan). The trait sketch below is a starting point, not a commitment; [docs/design.md](docs/design.md) records what is decided.
+Three layers, each depending only on the one below: **contracts** (`Waypoint`, `Trajectory`,
+`Setpoint`), **guidance laws** (trajectory generation and sampling in the core, path following
+and homing in `vehicle`), and **sequencing** (waypoint sequences over a plan).
+[docs/design.md](docs/design.md) records each decision and why.
 
 ```rust
 pub trait Guidance {
-    type VehicleState;                   // a state estimate from `estimate`
-    type Setpoint;                       // what `regulate` tracks: course, acceleration, position
+    type Scalar: RealField + Copy;      // f32 or f64
+    type State;                         // what the law reads: anything
+    type Setpoint;                      // what it commands: Setpoint<T, N>, a course, an acceleration
     fn update(
         &mut self,
-        vehicle: &Self::VehicleState,
+        state: &Self::State,
         time_step: Self::Scalar,
     ) -> Result<Self::Setpoint, GuidanceError>;
+    fn reset(&mut self);
 }
 ```
 
-- **Time is explicit.** Guidance is discrete-time and takes the time step on every update; a non-positive step is a `GuidanceError`, not a division by zero.
-- **Setpoints match `regulate`'s inputs.** The output types are chosen so they feed a `regulate` controller directly.
-- **Frames are in the type.** Local NED and ENU positions are distinct types, so a waypoint in one frame can't be followed in the other by accident.
+- **Time is explicit.** Guidance is discrete-time and takes the time step on every update; a
+  non-positive step is a `GuidanceError`, not a division by zero.
+- **One shared setpoint for configuration space.** `Setpoint<T, N>` carries position, velocity
+  and acceleration feedforward, the input a tracking controller wants. Vehicle laws return their
+  own setpoints.
+- **Frames are the caller's, then typed in `vehicle`.** A core configuration carries no frame
+  tag; the `vehicle` module gives local NED and ENU positions distinct types, so a waypoint in
+  one frame can't be followed in the other by accident.
 
 ### Crate layout
 
 ```
-orientate/       core: waypoints, missions, guidance laws, GuidanceError (no_std, no heap)
-orientate-sim/   desktop guidance simulator: vehicles, wind and current, metrics (unpublished)
+orientate/       core: Guidance, Setpoint, Waypoint, Trajectory, GuidanceError; vehicle laws (no_std, no heap)
+orientate-sim/   desktop simulator: plants, disturbances, tracking metrics (unpublished)
 xtask/           repository tooling (`cargo xtask doc-lint`)
 docs/            user guide (MkDocs); docs/design.md records design decisions
 ```
@@ -76,47 +116,47 @@ docs/            user guide (MkDocs); docs/design.md records design decisions
 
 | Flag      | Default | Enables                                                  |
 | --------- | ------- | -------------------------------------------------------- |
-| `std`     | on      | `std` support                                            |
-| `libm`    | off     | float math for `no_std` targets                          |
+| `std`     | on      | `std` support and the platform's float math              |
 | `serde`   | off     | serialization of waypoints and trajectories (planned)    |
 
-There is deliberately no `alloc` feature.
+Without `std`, float math comes from `libm`, always on. There is deliberately no `alloc` feature.
 
-**Enforcement:** clippy denies `unwrap`, `expect`, `panic`, unchecked indexing, lossy `as` casts and unchecked integer arithmetic in the core, and `unsafe` is forbidden workspace-wide.
+**Dependencies:** [`nalgebra`](https://nalgebra.org) is the one runtime dependency and is part of
+the public API. orientate stays 0.x until nalgebra reaches 1.0 (docs/design.md, "Public
+dependencies").
+
+**Enforcement:** clippy denies `unwrap`, `expect`, `panic`, unchecked indexing, lossy `as` casts
+and unchecked integer arithmetic in the core, and `unsafe` is forbidden workspace-wide.
 
 ## Roadmap
 
-### v0.1
-
-| Building block          | Details                                                                                  |
-| ----------------------- | ---------------------------------------------------------------------------------------- |
-| Waypoint and Trajectory | Shared plain-data types: the contract with the companion computer                         |
-| Waypoint sequencing     | Acceptance radius and leg-plane switching, loiter (time and turns), explicit mission state |
-| Path following          | LOS and integral LOS with current and wind compensation, pure pursuit, vector field guidance for lines and orbits |
-| Proportional navigation | True, pure and augmented PN for intercept and homing, with acceleration limits            |
-| Trajectory generation   | Minimum-jerk and trapezoidal velocity profiles                                            |
-
-The output of every v0.1 building block is a setpoint that `regulate` consumes.
-
-### Later
-
-- Dubins paths for turn-radius-limited vehicles
-- Formation and leader-follower guidance
-- Optimal guidance laws for terminal-angle constraints
+| Milestone | Scope |
+|---|---|
+| v0.1.0 | Generic core: the `Guidance` trait, `Setpoint`, `Waypoint`, `Trajectory`, design decisions, a double-integrator sim plant and the property-test harness |
+| v0.2.0 | N-axis trajectory generation (minimum jerk, trapezoidal with per-axis limits, time-synchronized axes, cubic and quintic via points, SO(3) orientation), a trajectory sampler, waypoint sequencing, a 2-link arm sim; first crates.io publish |
+| v0.3.0 | Vehicle path following: LOS and ILOS with wind and current compensation, pure pursuit, vector field for lines and orbits, loiter, NED/ENU types, vehicle sims |
+| v0.4.0 | Homing and advanced vehicle guidance: pure, true and augmented PN, Dubins paths, formation, terminal-angle guidance |
+| v1.0.0 | Stable API, once every public dependency is 1.0 |
 
 ## Verification strategy
 
 Every guidance law merges only with evidence that it does what its equation says.
 
-- **Analytic ground truth:** LOS cross-track error converges at the predicted rate; ILOS removes the steady-state error under a constant current; PN gives zero miss distance against a non-maneuvering target; generated trajectories meet their boundary conditions and limits.
-- **Simulated scenarios:** cross-track error, miss distance and time to waypoint in `orientate-sim`, with wind, current and maneuvering targets.
-- **Safety properties:** property-based tests (`proptest`) that setpoints stay finite and within limits for any finite input, that missions never index past their capacity, and that a failed step leaves the guidance state unchanged.
+- **Analytic ground truth:** generated trajectories meet their boundary conditions and limits;
+  LOS cross-track error converges at the predicted rate; ILOS removes the steady-state error
+  under a constant current; PN gives zero miss distance against a non-maneuvering target.
+- **Simulated scenarios:** tracking error on an N-axis double integrator and a 2-link arm;
+  cross-track error, miss distance and time to waypoint for vehicles, with wind, current and
+  maneuvering targets, all in `orientate-sim`.
+- **Safety properties:** property-based tests (`proptest`) that setpoints stay finite and within
+  limits for any finite input, that fixed-capacity storage never indexes past its capacity, and
+  that a failed call leaves the guidance state unchanged.
 - **Embedded:** the `no_std` bare-metal build and the panic lints above.
 
 ## Layout
 
 ```
-orientate/       core crate (no_std, no heap): waypoints, missions, guidance laws, GuidanceError
+orientate/       core crate (no_std, no heap): contracts, guidance laws, GuidanceError
 orientate-sim/   desktop guidance simulator (unpublished)
 xtask/           repository tooling (`cargo xtask doc-lint`)
 docs/            user guide (MkDocs); docs/design.md records design decisions

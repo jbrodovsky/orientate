@@ -15,11 +15,16 @@ categories = [
     "no-std",
     "embedded",
 ]
-keywords = ["gnc", "guidance", "path-following", "navigation", "embedded"]
+keywords = ["guidance", "trajectory", "path-following", "robotics", "embedded"]
 # Minimum supported Rust version. Keep in sync with rust-toolchain.toml and clippy.toml.
 rust-version = "1.100"
 
 [workspace.dependencies]
+# Public math backend of the core (docs/design.md, "Public dependencies"). The sim and tests use it
+# directly rather than through `orientate::nalgebra` (see AGENTS.md).
+nalgebra = { version = "0.35", default-features = false, features = ["libm"] }
+# Property tests (dev-dependency only).
+proptest = "1"
 # Dev tooling only (`xtask doc-lint`).
 syn = { version = "3", features = ["full"] }
 # `span-locations` gives line numbers outside a proc-macro, for `file:line` diagnostics.
@@ -99,6 +104,9 @@ suboptimal_flops = "allow"
 doc_markdown = "allow"
 # Signature noise with no defect signal.
 must_use_candidate = "allow"
+# Conflicts with rustc's `unreachable_pub` (denied above), which wants `pub(crate)` on items in
+# private modules; this nursery lint wants plain `pub`. Keep the rustc lint.
+redundant_pub_crate = "allow"
 module_name_repetitions = "allow"
 
 # Every rustdoc lint, stable ones only: broken/private intra-doc links, invalid code blocks and

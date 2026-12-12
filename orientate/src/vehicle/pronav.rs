@@ -1,4 +1,4 @@
-//! Proportional navigation (v0.1, planned) for intercept and homing.
+//! Proportional navigation (v0.4, planned) for intercept and homing.
 //!
 //! Commands an acceleration proportional to the closing speed $V_c$ and the line-of-sight rate
 //! $\dot{\lambda}$, with navigation constant $N$ (typically 3 to 5):

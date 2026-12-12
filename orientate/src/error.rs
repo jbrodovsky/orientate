@@ -1,14 +1,14 @@
 //! Errors returned by guidance laws.
 //!
-//! The core never panics; every failure (a non-finite position or velocity, an invalid parameter
-//! such as a non-positive lookahead distance, a mission with more waypoints than its fixed
-//! capacity) comes back as a [`GuidanceError`].
+//! The core never panics; every failure (a non-finite input, an invalid parameter such as a
+//! non-positive time step or acceptance radius, a fixed-capacity container that is full) comes
+//! back as a [`GuidanceError`].
 //!
 //! # Invariant
 //!
-//! A guidance law that returns `Err` leaves its internal state (active waypoint, integral of the
-//! cross-track error, loiter timer) unchanged, so the caller can hold the last setpoint or switch
-//! to a fallback such as loiter or return-to-launch, and carry on.
+//! A guidance law that returns `Err` leaves its internal state (active waypoint, integrators,
+//! clocks) unchanged, so the caller can hold the last setpoint or switch to a fallback, and carry
+//! on.
 //!
 //! # For implementors
 //!
@@ -57,12 +57,11 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum GuidanceError {
-    /// A NaN or ±∞ appeared in a position, velocity, waypoint or the guidance state.
+    /// A NaN or $\pm\infty$ appeared in an input, a parameter or the guidance state.
     NonFinite,
     /// A parameter is outside its valid range.
     ///
-    /// For example a non-positive lookahead distance, acceptance radius or time step, or a
-    /// navigation constant $N \le 0$.
+    /// For example a non-positive time step, acceptance radius or duration.
     InvalidParameter,
     /// A fixed-capacity mission or trajectory is full.
     CapacityExceeded {

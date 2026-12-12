@@ -1,4 +1,4 @@
-//! Path following (v0.1, planned): LOS and ILOS, pure pursuit and vector field guidance.
+//! Path following (v0.3, planned): LOS and ILOS, pure pursuit and vector field guidance.
 //!
 //! Lookahead-based line-of-sight guidance commands a course from the cross-track error $e$,
 //! and integral LOS adds a term that cancels a steady current or wind:

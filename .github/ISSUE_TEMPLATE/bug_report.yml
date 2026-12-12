@@ -21,7 +21,6 @@ body:
       label: Enabled features
       options:
         - label: "`std` (default)"
-        - label: "`libm`"
   - type: input
     id: target
     attributes:

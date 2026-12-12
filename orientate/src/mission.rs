@@ -1,8 +1,9 @@
-//! Waypoint sequencing (v0.1, planned): acceptance radius, loiter and mission state.
+//! Waypoint sequencing (v0.2, planned): a fixed-capacity sequence of waypoints and its state.
 //!
-//! The active leg runs from waypoint $p_{i-1}$ to $p_i$. The mission advances when the vehicle
-//! enters the acceptance radius, $\lVert p - p_i \rVert \le R$, or passes the plane through
-//! $p_i$ normal to the leg. Loiter holds an orbit or position for a time or a number of turns.
-//! The mission state (active, loitering, complete, aborted) is explicit and fixed-size.
+//! The active leg runs from waypoint $q_{i-1}$ to $q_i$ in configuration space. The sequencer
+//! advances when the configuration enters the acceptance radius, $\lVert q - q_i \rVert \le R$,
+//! or passes the hyperplane through $q_i$ normal to the leg,
+//! $(q - q_i) \cdot (q_i - q_{i-1}) \ge 0$, then holds for the waypoint's hold time. Its state
+//! (active, holding, complete) is explicit and fixed-size.
 //!
 //! Nothing is implemented yet.

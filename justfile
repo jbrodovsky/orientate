@@ -23,7 +23,7 @@ fmt-fix:
     cargo fmt --all
 
 # clippy: the full feature matrix.
-clippy: clippy-default clippy-no-std clippy-no-std-libm
+clippy: clippy-default clippy-no-std
 
 # clippy (default)
 clippy-default:
@@ -32,10 +32,6 @@ clippy-default:
 # clippy (no_std)
 clippy-no-std:
     cargo clippy --workspace --exclude orientate-sim --all-targets --no-default-features
-
-# clippy (no_std + libm)
-clippy-no-std-libm:
-    cargo clippy --workspace --exclude orientate-sim --all-targets --no-default-features --features libm
 
 # test (unit tests, property tests and doctests)
 test:
@@ -60,4 +56,4 @@ user-guide:
 
 # bare metal (thumbv7em-none-eabihf): any std use in the core fails to link.
 bare-metal:
-    cargo build -p orientate --no-default-features --features libm --target thumbv7em-none-eabihf
+    cargo build -p orientate --no-default-features --target thumbv7em-none-eabihf
