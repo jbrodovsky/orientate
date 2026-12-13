@@ -19,6 +19,11 @@ minor version bump (0.x) may contain breaking changes.
 - `TimeScaling::peak_rate` and `TimeScaling::peak_acceleration`.
 - docs/design.md decisions 16 to 20: concrete spaces with a shared time scaling, per-axis limits,
   references and the sampler, and the `serde` wire format (#23).
+- The `serde` feature: `Serialize` and `Deserialize` for `Waypoint`, `Trajectory`,
+  `TrajectoryPoint` and `Setpoint`, with or without `std`. A `Waypoint` deserializes through its
+  builder and a `Trajectory` (a sequence of points) through `push`, so data read off a link is
+  checked like data built in code, and nothing is allocated (#23).
+- `TryFrom<WaypointBuilder>` for `Waypoint`, the same check as `WaypointBuilder::build`.
 
 ### Changed
 

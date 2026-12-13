@@ -17,6 +17,10 @@ default = ["std"]
 # `alloc` feature: the core never allocates, and missions and trajectories use fixed-capacity
 # storage.
 std = ["nalgebra/std"]
+# Serialize and deserialize `Waypoint`, `Trajectory`, `TrajectoryPoint` and `Setpoint`, with or
+# without `std`. Validated types deserialize through their constructors (docs/design.md,
+# decision 20).
+serde = ["dep:serde", "nalgebra/serde-serialize-no-std"]
 
 [dependencies]
 # Public dependency: vectors and the `RealField` scalar bound appear in signatures. See
@@ -24,13 +28,17 @@ std = ["nalgebra/std"]
 # `libm` is always on: without `std` or `libm`, `f32` and `f64` don't implement `RealField`, so a
 # `no_std` build would compile but be unusable. With `std` on, the platform math is used.
 nalgebra = { workspace = true }
+# Optional, behind the `serde` feature. Stable (1.x), so it may appear in the public API.
+serde = { workspace = true, optional = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true
 
 # docs.rs runs rustdoc from the package directory.
 [package.metadata.docs.rs]
+features = ["serde"]
 rustdoc-args = ["--html-in-header", "katex-header.html"]

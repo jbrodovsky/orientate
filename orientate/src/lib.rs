@@ -25,6 +25,16 @@
 //! The scalar is generic, `T: RealField + Copy`, so `f32` and `f64` share one implementation.
 //! [`nalgebra`] is re-exported for convenience.
 //!
+//! # Features
+//!
+//! - `std` (default): the platform's float math. Without it the crate is `no_std` and uses
+//!   `libm`.
+//! - `serde`: `Serialize` and `Deserialize` for [`Waypoint`], [`Trajectory`],
+//!   [`TrajectoryPoint`] and [`Setpoint`], with or without `std`. A waypoint or trajectory is
+//!   checked as it is read, exactly as its constructor checks it, so data off a link can't break
+//!   an invariant. With `serde_json`, turn on its `float_roundtrip` feature to read floats back
+//!   bit for bit.
+//!
 //! # Examples
 //!
 //! A two-sample trajectory for a 6-axis arm, then the configuration-space checks every law
@@ -46,6 +56,25 @@
 //! assert!(goal.is_reached(&target)?);
 //! assert!(!goal.is_reached(&home)?);
 //! # Ok::<(), GuidanceError>(())
+//! ```
+//!
+//! With the `serde` feature, a waypoint uploaded as JSON is checked as it is read:
+//!
+//! ```
+//! # #[cfg(feature = "serde")]
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! use orientate::Waypoint;
+//!
+//! let uploaded = r#"{"configuration": [100.0, 50.0, -20.0], "acceptance_radius": 2.0}"#;
+//! let waypoint: Waypoint<f64, 3> = serde_json::from_str(uploaded)?;
+//! assert_eq!(waypoint.acceptance_radius(), 2.0);
+//!
+//! let bad_radius = r#"{"configuration": [100.0, 50.0, -20.0], "acceptance_radius": -2.0}"#;
+//! assert!(serde_json::from_str::<Waypoint<f64, 3>>(bad_radius).is_err());
+//! # Ok(())
+//! # }
+//! # #[cfg(not(feature = "serde"))]
+//! # fn main() {}
 //! ```
 // Tests link `std` so they can assert on `to_string()` and friends in every feature
 // combination. The library itself stays `no_std`: the non-test lib target and the bare-metal

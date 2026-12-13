@@ -31,7 +31,9 @@ use crate::validate::{finite_vector, non_negative, positive};
 /// # Invariant
 ///
 /// The configuration is finite, the acceptance radius is finite and $> 0$, the speed (if set)
-/// is finite and $> 0$, and the hold time is finite and $\ge 0$.
+/// is finite and $> 0$, and the hold time is finite and $\ge 0$. With the `serde` feature, a
+/// waypoint deserializes through [`WaypointBuilder::build`], so the invariant holds for data read
+/// off a link too; `speed` may be omitted (`None`) and `hold_time` defaults to zero.
 ///
 /// # Examples
 ///
@@ -46,6 +48,8 @@ use crate::validate::{finite_vector, non_negative, positive};
 /// # Ok::<(), GuidanceError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "WaypointBuilder<T, N>"))]
 pub struct Waypoint<T: RealField + Copy, const N: usize> {
     configuration: SVector<T, N>,
     acceptance_radius: T,
@@ -252,11 +256,19 @@ impl<T: RealField + Copy, const N: usize> Waypoint<T, N> {
 /// # Ok::<(), GuidanceError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Deserialize), serde(rename = "Waypoint"))]
 pub struct WaypointBuilder<T: RealField + Copy, const N: usize> {
     configuration: SVector<T, N>,
     acceptance_radius: T,
     speed: Option<T>,
+    #[cfg_attr(feature = "serde", serde(default = "zero_hold_time"))]
     hold_time: T,
+}
+
+/// The hold time of a waypoint read without one: move on at once.
+#[cfg(feature = "serde")]
+fn zero_hold_time<T: RealField + Copy>() -> T {
+    T::zero()
 }
 
 impl<T: RealField + Copy, const N: usize> WaypointBuilder<T, N> {
@@ -345,6 +357,15 @@ impl<T: RealField + Copy, const N: usize> WaypointBuilder<T, N> {
     }
 }
 
+/// Builds the waypoint, as [`WaypointBuilder::build`].
+impl<T: RealField + Copy, const N: usize> TryFrom<WaypointBuilder<T, N>> for Waypoint<T, N> {
+    type Error = GuidanceError;
+
+    fn try_from(builder: WaypointBuilder<T, N>) -> Result<Self, GuidanceError> {
+        builder.build()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Waypoint;
@@ -390,6 +411,14 @@ mod tests {
         for (result, expected) in cases {
             assert_eq!(result, Err(expected));
         }
+    }
+
+    #[test]
+    fn try_from_builder_checks_like_build() {
+        let builder = Waypoint::builder(Vector2::new(1.0, 2.0), 0.5).speed(1.0);
+        assert_eq!(Waypoint::try_from(builder), builder.build());
+        let bad = Waypoint::builder(Vector2::new(1.0, 2.0), -0.5);
+        assert_eq!(Waypoint::try_from(bad), Err(GuidanceError::InvalidParameter));
     }
 
     #[test]

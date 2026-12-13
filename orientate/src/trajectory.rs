@@ -40,6 +40,7 @@ use crate::{GuidanceError, Setpoint};
 /// assert_eq!(point.time, 0.5);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TrajectoryPoint<T: RealField + Copy, const N: usize> {
     /// The time $t_k$ of the sample, in seconds.
     pub time: T,
@@ -82,7 +83,9 @@ impl<T: RealField + Copy, const N: usize> TrajectoryPoint<T, N> {
 /// # Invariant
 ///
 /// Every stored time and setpoint is finite, $t_0 < t_1 < \dots < t_{n-1}$ with
-/// $n \le$ `CAP`, and the span $t_{n-1} - t_0$ is finite.
+/// $n \le$ `CAP`, and the span $t_{n-1} - t_0$ is finite. With the `serde` feature a trajectory
+/// is a sequence of points; deserializing pushes each one through [`Trajectory::push`], so the
+/// invariant holds for data read off a link too, and nothing is allocated.
 ///
 /// # Examples
 ///
@@ -324,6 +327,53 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Trajectory<T, N, CAP
     /// ```
     pub const fn clear(&mut self) {
         self.points.clear();
+    }
+}
+
+/// Writes the stored points as a sequence.
+#[cfg(feature = "serde")]
+impl<T, const N: usize, const CAP: usize> serde::Serialize for Trajectory<T, N, CAP>
+where
+    T: RealField + Copy + serde::Serialize,
+{
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.points().serialize(serializer)
+    }
+}
+
+/// Reads a sequence of points, pushing each one so its order and the capacity are checked.
+#[cfg(feature = "serde")]
+impl<'de, T, const N: usize, const CAP: usize> serde::Deserialize<'de> for Trajectory<T, N, CAP>
+where
+    T: RealField + Copy + serde::Deserialize<'de>,
+{
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_seq(TrajectoryVisitor(core::marker::PhantomData))
+    }
+}
+
+/// Builds a [`Trajectory`] from a serialized sequence without allocating.
+#[cfg(feature = "serde")]
+#[derive(Debug)]
+struct TrajectoryVisitor<T, const N: usize, const CAP: usize>(core::marker::PhantomData<T>);
+
+#[cfg(feature = "serde")]
+impl<'de, T, const N: usize, const CAP: usize> serde::de::Visitor<'de> for TrajectoryVisitor<T, N, CAP>
+where
+    T: RealField + Copy + serde::Deserialize<'de>,
+{
+    type Value = Trajectory<T, N, CAP>;
+
+    fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(formatter, "at most {CAP} trajectory points in strictly increasing time")
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut points: A) -> Result<Self::Value, A::Error> {
+        let mut trajectory = Trajectory::new();
+        while let Some(point) = points.next_element()? {
+            trajectory.push(point).map_err(serde::de::Error::custom)?;
+        }
+        Ok(trajectory)
     }
 }
 

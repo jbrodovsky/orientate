@@ -114,7 +114,7 @@ opt-in feature. Keep this table current.
 | `simba` | 0.10 (via nalgebra) | Yes, through `RealField` | Accepted with nalgebra |
 | `num-traits`, `libm` | 0.2 (via nalgebra) | No | Transitive only |
 | `heapless` | not used | No | Replaced by in-house storage (decision 12) |
-| `serde` | 1.x, planned | Behind `serde` feature | Stable, fine (#23) |
+| `serde` | 1.x | Behind `serde` feature | Stable, fine. Validated types deserialize through their constructors (#23) |
 | `proptest` | 1.x | Dev only | Not part of the API |
 | `estimate`, `regulate` | not used | No | Shared types are duplicated as plain data (#31) |
 

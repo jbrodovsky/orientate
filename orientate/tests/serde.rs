@@ -1,0 +1,122 @@
+//! Serde round trips and rejections for the wire-format types (docs/design.md, decision 20).
+//!
+//! JSON stands in for any format: what matters is that a value read back is the value written,
+//! and that a validated type read off a link is checked exactly as its constructor checks it.
+#![cfg(feature = "serde")]
+
+use nalgebra::{SVector, Vector2, Vector3};
+use orientate::{Setpoint, Trajectory, TrajectoryPoint, Waypoint};
+use proptest::prelude::*;
+
+/// Finite 3-vectors over a wide range.
+fn finite_vector() -> impl Strategy<Value = Vector3<f64>> {
+    proptest::array::uniform3(-1.0e6..1.0e6_f64).prop_map(Vector3::from)
+}
+
+#[test]
+fn setpoint_round_trips_with_named_fields() {
+    let setpoint = Setpoint::new(
+        Vector2::new(1.0, -2.0),
+        Vector2::new(0.5, 0.0),
+        Vector2::new(0.0, -9.81),
+    );
+    let json = serde_json::to_string(&setpoint).unwrap();
+    assert_eq!(
+        json,
+        r#"{"position":[1.0,-2.0],"velocity":[0.5,0.0],"acceleration":[0.0,-9.81]}"#
+    );
+    assert_eq!(serde_json::from_str::<Setpoint<f64, 2>>(&json).unwrap(), setpoint);
+}
+
+#[test]
+fn waypoint_round_trips_and_optional_fields_default() {
+    let waypoint = Waypoint::builder(Vector3::new(100.0, 50.0, -20.0), 2.0)
+        .speed(5.0)
+        .hold_time(30.0)
+        .build()
+        .unwrap();
+    let json = serde_json::to_string(&waypoint).unwrap();
+    assert_eq!(serde_json::from_str::<Waypoint<f64, 3>>(&json).unwrap(), waypoint);
+
+    let minimal: Waypoint<f64, 3> =
+        serde_json::from_str(r#"{"configuration":[1.0,2.0,3.0],"acceptance_radius":0.5}"#).unwrap();
+    assert_eq!(minimal, Waypoint::new(Vector3::new(1.0, 2.0, 3.0), 0.5).unwrap());
+    assert_eq!(minimal.speed(), None);
+    assert_eq!(minimal.hold_time(), 0.0);
+}
+
+#[test]
+fn waypoint_read_off_a_link_is_checked() {
+    let cases = [
+        r#"{"configuration":[0.0,0.0],"acceptance_radius":-1.0}"#,
+        r#"{"configuration":[0.0,0.0],"acceptance_radius":1.0,"speed":0.0}"#,
+        r#"{"configuration":[0.0,0.0],"acceptance_radius":1.0,"hold_time":-2.0}"#,
+    ];
+    for json in cases {
+        let error = serde_json::from_str::<Waypoint<f64, 2>>(json).unwrap_err();
+        assert!(
+            error.to_string().contains("parameter is outside its valid range"),
+            "{error}"
+        );
+    }
+    // A configuration of the wrong dimension is a format error, never a panic.
+    assert!(serde_json::from_str::<Waypoint<f64, 2>>(r#"{"configuration":[0.0],"acceptance_radius":1.0}"#).is_err());
+}
+
+#[test]
+fn trajectory_is_a_sequence_and_round_trips() {
+    let points = [
+        TrajectoryPoint::new(0.0, Setpoint::hold(Vector2::new(0.0, 0.0))),
+        TrajectoryPoint::new(1.5, Setpoint::hold(Vector2::new(1.0, 1.0))),
+    ];
+    let trajectory = Trajectory::<f64, 2, 4>::from_points(&points).unwrap();
+    let json = serde_json::to_string(&trajectory).unwrap();
+    assert!(json.starts_with(r#"[{"time":0.0,"setpoint":"#), "{json}");
+    assert_eq!(
+        serde_json::from_str::<Trajectory<f64, 2, 4>>(&json).unwrap(),
+        trajectory
+    );
+    assert_eq!(serde_json::to_string(&Trajectory::<f64, 2, 4>::new()).unwrap(), "[]");
+}
+
+#[test]
+fn trajectory_read_off_a_link_is_checked() {
+    let point = |time: f64| TrajectoryPoint::new(time, Setpoint::hold(Vector2::new(time, 0.0)));
+    let out_of_order = serde_json::to_string(&[point(1.0), point(0.5)]).unwrap();
+    let error = serde_json::from_str::<Trajectory<f64, 2, 4>>(&out_of_order).unwrap_err();
+    assert!(
+        error.to_string().contains("parameter is outside its valid range"),
+        "{error}"
+    );
+
+    let too_many = serde_json::to_string(&[point(0.0), point(1.0), point(2.0)]).unwrap();
+    let error = serde_json::from_str::<Trajectory<f64, 2, 2>>(&too_many).unwrap_err();
+    assert!(error.to_string().contains("capacity of 2 exceeded"), "{error}");
+
+    assert!(serde_json::from_str::<Trajectory<f64, 2, 2>>(r#"{"time":0.0}"#).is_err());
+}
+
+#[test]
+fn works_in_f32() {
+    let waypoint = Waypoint::new(SVector::<f32, 6>::repeat(0.25), 0.01).unwrap();
+    let json = serde_json::to_string(&waypoint).unwrap();
+    assert_eq!(serde_json::from_str::<Waypoint<f32, 6>>(&json).unwrap(), waypoint);
+}
+
+proptest! {
+    /// Any trajectory reads back bit for bit: JSON writes the shortest decimal that parses back
+    /// to the same float, given serde_json's `float_roundtrip` feature.
+    #[test]
+    fn any_trajectory_round_trips(
+        samples in proptest::collection::vec((0.0..1.0e3_f64, finite_vector(), finite_vector()), 0..8),
+    ) {
+        let mut trajectory = Trajectory::<f64, 3, 8>::new();
+        let mut time = 0.0;
+        for (gap, position, velocity) in samples {
+            time += gap + 1e-3;
+            trajectory.push(TrajectoryPoint::new(time, Setpoint::new(position, velocity, SVector::zeros()))).unwrap();
+        }
+        let json = serde_json::to_string(&trajectory).unwrap();
+        prop_assert_eq!(serde_json::from_str::<Trajectory<f64, 3, 8>>(&json).unwrap(), trajectory);
+    }
+}
