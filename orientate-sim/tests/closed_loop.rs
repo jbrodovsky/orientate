@@ -1,14 +1,15 @@
-//! Closed-loop checks of the configuration-space laws on the double-integrator plant.
+//! Closed-loop checks of the core laws on the double-integrator plants.
 //!
-//! A `Sampler` plays a `LinearSegment` back to a PD tracker with feedforward. With exact
-//! feedforward and zero initial error the plant follows the reference to integration accuracy,
-//! on any number of axes, and a segment built within per-axis limits keeps its feedforward
-//! within them.
+//! A `Sampler` plays a `LinearSegment` back to a PD tracker with feedforward, and a
+//! `SlerpSegment` to an attitude tracker on $SO(3)$. With exact feedforward and zero initial
+//! error each plant follows its reference to integration accuracy, and a segment built within
+//! per-axis limits keeps its feedforward within them.
 
-use nalgebra::SVector;
-use orientate::{Guidance, GuidanceError, LinearSegment, Sampler, Setpoint};
+use nalgebra::{SVector, UnitQuaternion, Vector3};
+use orientate::time_scaling::TimeScaling;
+use orientate::{Guidance, GuidanceError, LinearSegment, OrientationSetpoint, Sampler, Setpoint, SlerpSegment};
 use orientate_sim::metrics::TrackingMetrics;
-use orientate_sim::plant::DoubleIntegrator;
+use orientate_sim::plant::{AttitudeDoubleIntegrator, DoubleIntegrator};
 
 /// The outcome of one closed-loop run.
 #[derive(Debug)]
@@ -130,4 +131,64 @@ fn saturated_plant_lags_but_stays_finite() {
     );
     assert!(plant.position().iter().all(|component| component.is_finite()));
     assert!((goal - plant.position()).norm() < 1e-2);
+}
+
+/// Plays a rotation back to an attitude PD tracker with feedforward and returns the tracking
+/// metrics (on the attitude error angle) and the largest $|\omega_{d,j}|$ commanded per axis.
+///
+/// With $q_e = q^{-1} \otimes q_d$ the rotation from the body to the reference, the tracker
+/// carries the reference rates into the body frame and commands
+///
+/// ```math
+/// u = q_e \, \dot{\omega}_d + k_p \operatorname{Log}(q_e) + k_d \left( q_e \, \omega_d - \omega \right)
+/// ```
+fn track_attitude<S: TimeScaling<Scalar = f64> + core::fmt::Debug>(
+    segment: SlerpSegment<f64, S>,
+    plant: &mut AttitudeDoubleIntegrator<f64>,
+    time_step: f64,
+    steps: u32,
+) -> Result<(TrackingMetrics<f64>, Vector3<f64>), GuidanceError> {
+    let mut law = Sampler::new(segment);
+    assert_rejects_bad_time_steps(&mut law, &());
+    let (attitude_gain, rate_gain) = (25.0, 10.0);
+    let mut metrics = TrackingMetrics::new();
+    let mut peak_rate = Vector3::zeros();
+    for _ in 0..steps {
+        let setpoint: OrientationSetpoint<f64> = law.update(&(), time_step)?;
+        if !setpoint.is_finite() {
+            return Err(GuidanceError::NonFinite);
+        }
+        peak_rate = peak_rate.sup(&setpoint.angular_velocity.abs());
+        let error = plant.orientation().inverse() * setpoint.orientation;
+        let attitude_error = error.scaled_axis();
+        metrics.record(&attitude_error, &Vector3::zeros())?;
+        let rate_error = error * setpoint.angular_velocity - plant.angular_velocity();
+        let command = error * setpoint.angular_acceleration + attitude_error * attitude_gain + rate_error * rate_gain;
+        plant.step(&command, time_step)?;
+    }
+    if !law.is_complete() {
+        return Err(GuidanceError::InvalidParameter);
+    }
+    Ok((metrics, peak_rate))
+}
+
+#[test]
+fn attitude_tracks_slerp_within_body_rate_limits() {
+    let start = UnitQuaternion::from_euler_angles(0.2, -0.1, 0.5);
+    let goal = UnitQuaternion::from_euler_angles(-1.0, 0.6, 2.5);
+    let (max_rate, max_angular_acceleration) = (Vector3::new(1.0, 1.0, 0.5), Vector3::repeat(2.0));
+
+    let trapezoidal = SlerpSegment::trapezoidal(start, goal, max_rate, max_angular_acceleration).unwrap();
+    let mut plant = AttitudeDoubleIntegrator::new(start).unwrap();
+    let (metrics, peak_rate) = track_attitude(trapezoidal, &mut plant, 0.001, 8000).unwrap();
+    // As in configuration space, the error is the plant's zero-order hold on the feedforward.
+    assert!(metrics.max_error().unwrap() < 5e-4, "{metrics:?}");
+    assert!(plant.orientation().angle_to(&goal) < 1e-6);
+    assert!((peak_rate.component_div(&max_rate)).max() <= 1.0 + 1e-12, "{peak_rate}");
+
+    let minimum_jerk = SlerpSegment::minimum_jerk(start, goal, 3.0).unwrap();
+    let mut plant = AttitudeDoubleIntegrator::new(start).unwrap();
+    let (metrics, _) = track_attitude(minimum_jerk, &mut plant, 0.001, 5000).unwrap();
+    assert!(metrics.max_error().unwrap() < 5e-4, "{metrics:?}");
+    assert!(plant.orientation().angle_to(&goal) < 1e-6);
 }

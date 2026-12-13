@@ -6,12 +6,23 @@ mod common;
 use common::{
     any_scalar, any_vector, call_checking_unchanged_on_err, finite_vector, is_finite, positive_scalar, positive_vector,
 };
-use nalgebra::SVector;
+use nalgebra::{Quaternion, SVector, UnitQuaternion};
 use orientate::time_scaling::{MinimumJerk, TimeScaling, Trapezoidal};
 use orientate::{
-    Guidance, GuidanceError, LinearSegment, Reference, Sampler, Setpoint, Trajectory, TrajectoryPoint, Waypoint,
+    Guidance, GuidanceError, LinearSegment, OrientationSetpoint, Reference, Sampler, Setpoint, SlerpSegment,
+    Trajectory, TrajectoryPoint, Waypoint,
 };
 use proptest::prelude::*;
+
+/// Orientations from every direction in $\mathbb{R}^4$ away from the origin, normalized, so both
+/// signs of each rotation occur.
+fn any_orientation() -> impl Strategy<Value = UnitQuaternion<f64>> {
+    proptest::array::uniform4(-1.0..1.0_f64)
+        .prop_filter("away from the origin", |coords| {
+            coords.iter().map(|coord| coord * coord).sum::<f64>() > 1e-6
+        })
+        .prop_map(|[w, i, j, k]| UnitQuaternion::from_quaternion(Quaternion::new(w, i, j, k)))
+}
 
 /// Relative slack for limits, which hold to within rounding.
 const LIMIT_TOLERANCE: f64 = 1e-9;
@@ -218,6 +229,36 @@ proptest! {
                 )),
             }
             prop_assert!(sampler.elapsed() >= before && sampler.elapsed() <= duration);
+        }
+    }
+
+    /// A slerp segment between any two orientations starts at $q_0$ and ends at $\pm q_f$ bit for
+    /// bit, and every sample is finite and on the shortest arc: $s \theta$ from the start and
+    /// $(1 - s) \theta$ from the goal.
+    #[test]
+    fn slerp_segments_end_exactly_and_stay_on_the_shortest_arc(
+        start in any_orientation(),
+        goal in any_orientation(),
+        duration in positive_scalar(),
+        time in any_scalar(),
+        fraction in 0.0..1.0_f64,
+    ) {
+        let segment = SlerpSegment::minimum_jerk(start, goal, duration).unwrap();
+        let angle = start.angle_to(&goal);
+        prop_assert!((segment.rotation().norm() - angle).abs() < 1e-12);
+        prop_assert_eq!(segment.sample(0.0).unwrap(), OrientationSetpoint::hold(start));
+        let end = segment.sample(duration).unwrap().orientation;
+        prop_assert!(end.coords == goal.coords || end.coords == -goal.coords);
+        for time in [time, duration * fraction] {
+            match segment.sample(time) {
+                Ok(setpoint) => {
+                    prop_assert!(setpoint.is_finite());
+                    let path_parameter = segment.scaling().sample(time).unwrap().value;
+                    prop_assert!((setpoint.orientation.angle_to(&start) - path_parameter * angle).abs() < 1e-9);
+                    prop_assert!((setpoint.orientation.angle_to(&goal) - (1.0 - path_parameter) * angle).abs() < 1e-9);
+                }
+                Err(error) => prop_assert!(error == GuidanceError::NonFinite && !time.is_finite()),
+            }
         }
     }
 

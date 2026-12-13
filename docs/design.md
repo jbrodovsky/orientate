@@ -100,6 +100,18 @@ the three crates are meant to feel like one stack.
     `serde-serialize-no-std`, so it needs no `std`. Deserializing a validated type goes through
     its constructor (`try_from`), so the invariants hold for data read off a link. MAVLink
     mission items are a `vehicle` question for v0.3. Decided by James, 2026-12-12.
+22. **Orientation segments (#38).** `SlerpSegment` turns from $q_0$ to $q_f$ about the fixed
+    axis of the shortest rotation, $\phi = \operatorname{Log}(q_0^{-1} \otimes q_f)$ with
+    $\lVert \phi \rVert \le \pi$, along any `TimeScaling`, and returns an
+    `OrientationSetpoint`: a `UnitQuaternion` that rotates body-frame vectors into the fixed
+    frame, with angular velocity and acceleration in the body frame (as a gyro measures them,
+    and as a torque feedforward $J \dot{\omega} + \omega \times J \omega$ uses them). Because the
+    body turns about $\phi$ itself, $\omega = \phi \dot{s}$ is a fixed vector in both frames, so
+    per-axis body-rate limits convert to path-parameter limits exactly as for a line; a limit on
+    $\lVert \omega \rVert$ instead is a scaling built with the limits divided by the angle. If
+    $q_f$ is on the far hemisphere the segment ends at $-q_f$, the same rotation, so the
+    quaternion stays continuous; both ends are exact. `orientate-sim` gains the matching plant,
+    a rotational double integrator on $SO(3)$.
 
 ## Public dependencies (#28)
 

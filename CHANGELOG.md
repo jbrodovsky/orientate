@@ -17,8 +17,12 @@ minor version bump (0.x) may contain breaking changes.
 - `reference::Reference`, a setpoint as a function of time, and `Sampler`, the guidance law that
   plays a reference back with velocity and acceleration feedforward (#35).
 - `TimeScaling::peak_rate` and `TimeScaling::peak_acceleration`.
-- docs/design.md decisions 16 to 20: concrete spaces with a shared time scaling, per-axis limits,
-  references and the sampler, and the `serde` wire format (#23).
+- `segment::SlerpSegment`: rest-to-rest rotations on $SO(3)$ along the shortest arc, along any
+  time scaling, with per-axis body-rate limits; and `OrientationSetpoint`, an orientation with
+  body-frame angular velocity and acceleration feedforward (#38).
+- `orientate-sim`: `AttitudeDoubleIntegrator`, a rotational double integrator on $SO(3)$.
+- docs/design.md decisions 16 to 20 and 22: concrete spaces with a shared time scaling, per-axis
+  limits, references and the sampler, the `serde` wire format (#23), and orientation segments.
 
 ### Changed
 

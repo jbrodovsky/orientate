@@ -1,5 +1,8 @@
 //! Plants: the systems a guidance law steers in closed-loop tests.
 //!
+//! [`DoubleIntegrator`] is the baseline for configuration-space laws and
+//! [`AttitudeDoubleIntegrator`] for orientation laws.
+//!
 //! # Examples
 //!
 //! ```
@@ -14,7 +17,7 @@
 //! # Ok::<(), GuidanceError>(())
 //! ```
 
-use nalgebra::{ComplexField, RealField, SVector};
+use nalgebra::{ComplexField, RealField, SVector, UnitQuaternion, Vector3};
 use orientate::GuidanceError;
 
 /// An $N$-axis double integrator, $\ddot{q} = u$, with optional per-axis saturation.
@@ -206,6 +209,187 @@ impl<T: RealField + Copy, const N: usize> DoubleIntegrator<T, N> {
     }
 }
 
+/// A rotational double integrator on $SO(3)$: the body's angular acceleration is commanded.
+///
+/// ```math
+/// \dot{\omega} = u, \qquad
+/// \dot{q} = \tfrac{1}{2} \, q \otimes \begin{bmatrix} 0 \\ \omega \end{bmatrix}
+/// ```
+///
+/// with $q$ rotating body-frame vectors into the fixed frame and $\omega$, $u$ in the body
+/// frame, the conventions of [`OrientationSetpoint`](orientate::OrientationSetpoint). It is the
+/// rotational baseline plant, as [`DoubleIntegrator`] is for configuration space: a rigid body
+/// whose controller has already cancelled its inertia. [`AttitudeDoubleIntegrator::step`] gives
+/// the update.
+///
+/// # Examples
+///
+/// ```
+/// use core::f64::consts::FRAC_PI_2;
+/// use nalgebra::{UnitQuaternion, Vector3};
+/// use orientate::GuidanceError;
+/// use orientate_sim::plant::AttitudeDoubleIntegrator;
+///
+/// // Spin up about the body z axis, coast, and stop: a quarter turn in yaw.
+/// let mut plant = AttitudeDoubleIntegrator::new(UnitQuaternion::identity())?;
+/// plant.step(&Vector3::new(0.0, 0.0, FRAC_PI_2), 1.0)?;
+/// plant.step(&Vector3::new(0.0, 0.0, -FRAC_PI_2), 1.0)?;
+/// assert!((plant.orientation().euler_angles().2 - FRAC_PI_2).abs() < 1e-15);
+/// assert_eq!(plant.angular_velocity(), &Vector3::zeros());
+/// # Ok::<(), GuidanceError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttitudeDoubleIntegrator<T: RealField + Copy> {
+    orientation: UnitQuaternion<T>,
+    angular_velocity: Vector3<T>,
+}
+
+impl<T: RealField + Copy> AttitudeDoubleIntegrator<T> {
+    /// Creates a plant at rest.
+    ///
+    /// # Arguments
+    ///
+    /// * `orientation` - The initial orientation $q_0$, body frame to fixed frame.
+    ///
+    /// # Returns
+    ///
+    /// The plant, with $\omega_0 = 0$.
+    ///
+    /// # Errors
+    ///
+    /// [`GuidanceError::NonFinite`] if `orientation` contains a NaN or $\pm\infty$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::{UnitQuaternion, Vector3};
+    /// use orientate::GuidanceError;
+    /// use orientate_sim::plant::AttitudeDoubleIntegrator;
+    ///
+    /// let plant = AttitudeDoubleIntegrator::new(UnitQuaternion::from_euler_angles(0.1, 0.2, 0.3))?;
+    /// assert_eq!(plant.angular_velocity(), &Vector3::zeros());
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub fn new(orientation: UnitQuaternion<T>) -> Result<Self, GuidanceError> {
+        if !orientation.coords.iter().all(ComplexField::is_finite) {
+            return Err(GuidanceError::NonFinite);
+        }
+        Ok(Self {
+            orientation,
+            angular_velocity: Vector3::zeros(),
+        })
+    }
+
+    /// Advances the plant by one step.
+    ///
+    /// ```math
+    /// \omega_{k+1} = \omega_k + u_k \Delta t, \qquad
+    /// q_{k+1} = q_k \otimes \operatorname{Exp}\left( \tfrac{1}{2}
+    ///   \left( \omega_k + \omega_{k+1} \right) \Delta t \right)
+    /// ```
+    ///
+    /// The rate update is exact for a constant $u_k$, and so is the rotation when $\omega$ keeps
+    /// its direction over the step; otherwise the rotation is second-order accurate. The
+    /// quaternion is renormalized each step so rounding does not accumulate in its norm.
+    ///
+    /// # Arguments
+    ///
+    /// * `angular_acceleration` - The commanded angular acceleration $u_k$, in the body frame.
+    /// * `time_step` - The step $\Delta t > 0$, in seconds.
+    ///
+    /// # Returns
+    ///
+    /// `Ok(())` once the state has advanced.
+    ///
+    /// # Errors
+    ///
+    /// [`GuidanceError::NonFinite`] if `angular_acceleration` or `time_step` contains a NaN or
+    /// $\pm\infty$, or if the new state overflows, and [`GuidanceError::InvalidParameter`] if
+    /// `time_step` is not $> 0$. On `Err` the state is unchanged.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::{UnitQuaternion, Vector3};
+    /// use orientate::GuidanceError;
+    /// use orientate_sim::plant::AttitudeDoubleIntegrator;
+    ///
+    /// let mut plant = AttitudeDoubleIntegrator::new(UnitQuaternion::<f64>::identity())?;
+    /// assert_eq!(plant.step(&Vector3::x(), 0.0), Err(GuidanceError::InvalidParameter));
+    /// plant.step(&Vector3::new(2.0, 0.0, 0.0), 0.5)?;
+    /// assert_eq!(plant.angular_velocity(), &Vector3::new(1.0, 0.0, 0.0));
+    /// // A quarter of a radian about x: the mean rate, 0.5 rad/s, for 0.5 s.
+    /// assert!((plant.orientation().angle() - 0.25).abs() < 1e-15);
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub fn step(&mut self, angular_acceleration: &Vector3<T>, time_step: T) -> Result<(), GuidanceError> {
+        if !time_step.is_finite() || !angular_acceleration.iter().all(ComplexField::is_finite) {
+            return Err(GuidanceError::NonFinite);
+        }
+        if time_step <= T::zero() {
+            return Err(GuidanceError::InvalidParameter);
+        }
+        let angular_velocity = self.angular_velocity + angular_acceleration * time_step;
+        let half = T::one() / (T::one() + T::one());
+        let turn = (self.angular_velocity + angular_velocity) * (half * time_step);
+        let orientation =
+            UnitQuaternion::new_normalize((self.orientation * UnitQuaternion::from_scaled_axis(turn)).into_inner());
+        let finite = orientation
+            .coords
+            .iter()
+            .chain(angular_velocity.iter())
+            .all(ComplexField::is_finite);
+        if !finite {
+            return Err(GuidanceError::NonFinite);
+        }
+        self.orientation = orientation;
+        self.angular_velocity = angular_velocity;
+        Ok(())
+    }
+
+    /// The current orientation.
+    ///
+    /// # Returns
+    ///
+    /// The orientation $q_k$, body frame to fixed frame.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::UnitQuaternion;
+    /// use orientate::GuidanceError;
+    /// use orientate_sim::plant::AttitudeDoubleIntegrator;
+    ///
+    /// let start = UnitQuaternion::from_euler_angles(0.1, 0.2, 0.3);
+    /// assert_eq!(AttitudeDoubleIntegrator::new(start)?.orientation(), &start);
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub const fn orientation(&self) -> &UnitQuaternion<T> {
+        &self.orientation
+    }
+
+    /// The current angular velocity.
+    ///
+    /// # Returns
+    ///
+    /// The angular velocity $\omega_k$, in the body frame.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::{UnitQuaternion, Vector3};
+    /// use orientate::GuidanceError;
+    /// use orientate_sim::plant::AttitudeDoubleIntegrator;
+    ///
+    /// let plant = AttitudeDoubleIntegrator::new(UnitQuaternion::<f64>::identity())?;
+    /// assert_eq!(plant.angular_velocity(), &Vector3::zeros());
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub const fn angular_velocity(&self) -> &Vector3<T> {
+        &self.angular_velocity
+    }
+}
+
 /// Clamps each component to $\pm$`limit`, or returns `vector` unchanged when there is no limit.
 fn saturate<T: RealField + Copy, const N: usize>(vector: &SVector<T, N>, limit: Option<T>) -> SVector<T, N> {
     limit.map_or(*vector, |limit| vector.map(|component| component.clamp(-limit, limit)))
@@ -363,9 +547,45 @@ impl<T: RealField + Copy, const N: usize> DoubleIntegratorBuilder<T, N> {
 
 #[cfg(test)]
 mod tests {
-    use super::DoubleIntegrator;
-    use nalgebra::{Vector1, Vector3};
+    use super::{AttitudeDoubleIntegrator, DoubleIntegrator};
+    use nalgebra::{Quaternion, UnitQuaternion, Vector1, Vector3};
     use orientate::GuidanceError;
+
+    #[test]
+    fn attitude_spin_is_exact_about_a_fixed_axis() {
+        // A constant body rate about a fixed axis integrates to Exp(ω t), step by step.
+        let start = UnitQuaternion::<f64>::from_euler_angles(0.4, -0.2, 1.0);
+        let rate = Vector3::new(0.3, -0.5, 0.2);
+        let mut plant = AttitudeDoubleIntegrator::new(start).unwrap();
+        plant.step(&(rate / 0.01), 0.01).unwrap();
+        for _ in 0..999 {
+            plant.step(&Vector3::zeros(), 0.01).unwrap();
+        }
+        let expected = start * UnitQuaternion::from_scaled_axis(rate * (10.0 - 0.005));
+        assert!(plant.orientation().angle_to(&expected) < 1e-12);
+        assert!((plant.orientation().coords.norm() - 1.0).abs() < 1e-15);
+    }
+
+    #[test]
+    fn attitude_rejections_leave_the_state_unchanged() {
+        let corrupt = UnitQuaternion::new_unchecked(Quaternion::new(f64::NAN, 0.0, 0.0, 0.0));
+        assert_eq!(AttitudeDoubleIntegrator::new(corrupt), Err(GuidanceError::NonFinite));
+        let mut plant = AttitudeDoubleIntegrator::new(UnitQuaternion::<f32>::identity()).unwrap();
+        plant.step(&Vector3::new(0.1, 0.0, 0.0), 1.0).unwrap();
+        let before = plant;
+        let cases = [
+            (Vector3::new(f32::NAN, 0.0, 0.0), 0.1, GuidanceError::NonFinite),
+            (Vector3::zeros(), f32::INFINITY, GuidanceError::NonFinite),
+            (Vector3::zeros(), 0.0, GuidanceError::InvalidParameter),
+            (Vector3::zeros(), -0.1, GuidanceError::InvalidParameter),
+            // A finite command whose integrated rate overflows f32.
+            (Vector3::new(1e30, 0.0, 0.0), 1e10, GuidanceError::NonFinite),
+        ];
+        for (angular_acceleration, time_step, expected) in cases {
+            assert_eq!(plant.step(&angular_acceleration, time_step), Err(expected));
+            assert_eq!(plant, before);
+        }
+    }
 
     #[test]
     fn exact_for_constant_acceleration() {
