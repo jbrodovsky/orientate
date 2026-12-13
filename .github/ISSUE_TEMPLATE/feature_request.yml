@@ -1,5 +1,5 @@
 name: Feature request
-description: Propose a new guidance law, mission behavior or API change.
+description: Propose a new guidance law, sequencing behavior or API change.
 labels: [enhancement]
 body:
   - type: markdown
@@ -39,5 +39,5 @@ body:
     attributes:
       label: Scope
       options:
-        - label: This fits the project's scope (onboard guidance and path following) and isn't one of the v1 non-goals.
+        - label: This fits the project's scope (online guidance: turning waypoints, trajectories and targets into setpoints) and isn't one of the v1 non-goals.
           required: true

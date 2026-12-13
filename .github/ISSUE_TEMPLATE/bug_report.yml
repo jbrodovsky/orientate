@@ -1,5 +1,5 @@
 name: Bug report
-description: Something is wrong, such as a crash, a panic, a wrong guidance command or a build failure.
+description: Something is wrong, such as a crash, a panic, a wrong setpoint or a build failure.
 labels: [bug]
 body:
   - type: markdown
@@ -33,7 +33,7 @@ body:
     id: reproduction
     attributes:
       label: Minimal reproduction
-      description: The smallest mission, vehicle state and inputs that show the problem.
+      description: The smallest waypoints, trajectory, state and inputs that show the problem.
       render: rust
     validations:
       required: true
