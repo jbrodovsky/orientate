@@ -68,6 +68,38 @@ the three crates are meant to feel like one stack.
     $\lVert q - q_i \rVert \le R$. For a robot arm with mixed joint units (radians and
     meters), scale the axes before building waypoints, or use a per-axis tolerance once one is
     needed (an additive change).
+16. **Concrete spaces, shared time scaling (#36, #38).** There is no configuration-space or
+    manifold trait. $\mathbb{R}^N$ segments work on `SVector<T, N>`, and $SO(3)$ gets its own
+    segment on nalgebra's `UnitQuaternion` (#38). What they share is the scalar `TimeScaling`
+    and the `Reference` trait, so one sampler runs either. A trait over spaces was rejected for
+    now: it would overlap `estimate`'s `Manifold` and reopen #31, and the shared piece, a scalar
+    $s(t)$, already keeps every axis in sync. Nothing waits on a Lie groups crate. Decided by
+    James, 2026-12-12.
+17. **Time scalings.** `TimeScaling` maps $t \in [0, T]$ to $s \in [0, 1]$ rest to rest,
+    holds the boundary outside, and reports `peak_rate` and `peak_acceleration`, bounds on
+    $|\dot{s}|$ and $|\ddot{s}|$. Segments use the peaks to reject, at construction, any move
+    whose velocity or acceleration would overflow, so sampling a built segment never fails for a
+    finite time.
+18. **Per-axis limits and synchronization (#22, #36).** A segment moves along a straight line,
+    so its axes are phase-synchronized: they start, peak and finish together. Per-axis limits
+    become limits on the path parameter from the axis that needs longest,
+    $\dot{s}_{\max} = \min_j v_{\max,j} / |\Delta q_j|$ and
+    $\ddot{s}_{\max} = \min_j a_{\max,j} / |\Delta q_j|$; that axis reaches its limit and the
+    others move proportionally slower. Independent per-axis profiles that share only their start
+    and end times were not built: they bend the path off the straight line.
+19. **References and the sampler (#35).** `Reference` is a setpoint as a function of time
+    (`duration`, `sample(t)`), held at the boundary outside $[0, T]$. `Sampler<R: Reference>` is
+    the one `Guidance` law that plays any reference back. It is open loop (`State = ()`). The
+    first update after `new` or `reset` returns $r(0)$, because there is no previous update to
+    measure $\Delta t$ from; each later update advances the clock by $\Delta t_k$, the time
+    since the previous update as the trait defines it, and returns $r(t_k)$. A loop that ticks
+    at $0, \Delta t, 2\Delta t, \dots$ therefore gets the reference at those times. The clock
+    stops at $T$, so it never overflows and the final setpoint is held.
+20. **Wire format (#23).** An opt-in `serde` feature derives `Serialize` and `Deserialize` for
+    `Waypoint`, `Trajectory`, `TrajectoryPoint` and `Setpoint`, through nalgebra's
+    `serde-serialize-no-std`, so it needs no `std`. Deserializing a validated type goes through
+    its constructor (`try_from`), so the invariants hold for data read off a link. MAVLink
+    mission items are a `vehicle` question for v0.3. Decided by James, 2026-12-12.
 
 ## Public dependencies (#28)
 
@@ -88,8 +120,8 @@ opt-in feature. Keep this table current.
 
 ## Open
 
-- **Waypoint wire format.** Whether `Waypoint` and `Trajectory` derive `serde` behind a feature,
-  and whether the `vehicle` waypoint aligns with MAVLink mission items (#23, v0.2).
+- **Vehicle waypoints and MAVLink.** Whether the `vehicle` waypoint aligns with MAVLink mission
+  items (v0.3).
 
 ## Constraints
 

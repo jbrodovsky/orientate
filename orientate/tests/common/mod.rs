@@ -36,6 +36,11 @@ pub(crate) fn finite_vector<const N: usize>() -> impl Strategy<Value = SVector<f
     proptest::array::uniform::<_, N>(finite_scalar()).prop_map(SVector::from)
 }
 
+/// Vectors with every component finite and strictly positive, such as per-axis limits.
+pub(crate) fn positive_vector<const N: usize>() -> impl Strategy<Value = SVector<f64, N>> {
+    proptest::array::uniform::<_, N>(positive_scalar()).prop_map(SVector::from)
+}
+
 /// Configurations whose components may be non-finite.
 pub(crate) fn any_vector<const N: usize>() -> impl Strategy<Value = SVector<f64, N>> {
     proptest::array::uniform::<_, N>(any_scalar()).prop_map(SVector::from)

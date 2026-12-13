@@ -61,6 +61,8 @@ impl<T: RealField + Copy> TimeScalingSample<T> {
 ///
 /// `sample` returns [`GuidanceError::NonFinite`] for a non-finite time, holds $s = 0$ for
 /// $t < 0$ and $s = 1$ for $t > T$ at rest, and returns finite values everywhere else.
+/// `peak_rate` and `peak_acceleration` bound $|\dot{s}|$ and $|\ddot{s}|$ over every $t$:
+/// segments rely on them to guarantee finite setpoints and to meet per-axis limits.
 ///
 /// # Examples
 ///
@@ -92,6 +94,42 @@ pub trait TimeScaling {
     /// # Ok::<(), GuidanceError>(())
     /// ```
     fn duration(&self) -> Self::Scalar;
+
+    /// The largest rate the scaling reaches.
+    ///
+    /// # Returns
+    ///
+    /// $\dot{s}_{\text{peak}} \ge \max_t |\dot{s}(t)|$, finite and $\ge 0$, in $1/\text{s}$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate::GuidanceError;
+    /// use orientate::time_scaling::{TimeScaling, Trapezoidal};
+    ///
+    /// // A trapezoid that cruises at its rate limit.
+    /// assert_eq!(Trapezoidal::new(0.5, 1.0)?.peak_rate(), 0.5);
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    fn peak_rate(&self) -> Self::Scalar;
+
+    /// The largest acceleration magnitude the scaling reaches.
+    ///
+    /// # Returns
+    ///
+    /// $\ddot{s}_{\text{peak}} \ge \max_t |\ddot{s}(t)|$, finite and $\ge 0$, in
+    /// $1/\text{s}^2$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate::GuidanceError;
+    /// use orientate::time_scaling::{TimeScaling, Trapezoidal};
+    ///
+    /// assert_eq!(Trapezoidal::new(0.5, 1.0)?.peak_acceleration(), 1.0);
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    fn peak_acceleration(&self) -> Self::Scalar;
 
     /// Evaluates the scaling at a time.
     ///
@@ -244,6 +282,16 @@ impl<T: RealField + Copy> TimeScaling for MinimumJerk<T> {
         self.duration
     }
 
+    /// $\dot{s}_{\max} = 15 / (8T)$, at $t = T/2$.
+    fn peak_rate(&self) -> T {
+        constant::<T>(15.0 / 8.0) / self.duration
+    }
+
+    /// $\ddot{s}_{\max} = 10\sqrt{3} / (3T^2)$, at $\tau = 1/2 \mp \sqrt{3}/6$.
+    fn peak_acceleration(&self) -> T {
+        minimum_jerk_peak_acceleration_coefficient::<T>() / (self.duration * self.duration)
+    }
+
     fn sample(&self, time: T) -> Result<TimeScalingSample<T>, GuidanceError> {
         let time = finite(time)?;
         if time <= T::zero() {
@@ -365,6 +413,14 @@ impl<T: RealField + Copy> TimeScaling for Trapezoidal<T> {
         self.acceleration_time + self.acceleration_time + self.cruise_time
     }
 
+    fn peak_rate(&self) -> T {
+        self.peak_rate
+    }
+
+    fn peak_acceleration(&self) -> T {
+        self.acceleration
+    }
+
     fn sample(&self, time: T) -> Result<TimeScalingSample<T>, GuidanceError> {
         let time = finite(time)?;
         let half = constant::<T>(0.5);
@@ -469,6 +525,8 @@ mod tests {
                 peak_acceleration = peak_acceleration.max(sample.acceleration.abs());
             }
             assert!(peak_rate <= max_rate + 1e-9 && peak_acceleration <= max_acceleration + 1e-9);
+            assert!((peak_rate - scaling.peak_rate()).abs() < 1e-6);
+            assert!((peak_acceleration - scaling.peak_acceleration()).abs() < 1e-6);
             let rate_tight = (peak_rate - max_rate).abs() < 1e-6;
             let acceleration_tight = (peak_acceleration - max_acceleration).abs() < 1e-6;
             assert!(rate_tight || acceleration_tight);
@@ -484,8 +542,13 @@ mod tests {
         assert_close(trapezoid.sample(1.25).unwrap().value, 0.5);
         assert_close(trapezoid.sample(1.25).unwrap().rate, 0.5);
 
+        assert_close(trapezoid.peak_rate(), 0.5);
+        assert_close(trapezoid.peak_acceleration(), 1.0);
+
         let triangle = Trapezoidal::new(10.0, 4.0).unwrap();
         assert_close(triangle.duration(), 1.0);
+        assert_close(triangle.peak_rate(), 2.0);
+        assert_close(triangle.peak_acceleration(), 4.0);
         assert_boundaries(&triangle);
         assert_derivatives_consistent(&triangle);
         assert_close(triangle.sample(0.5).unwrap().rate, 2.0);
