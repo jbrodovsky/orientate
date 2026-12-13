@@ -3,23 +3,69 @@
 
 mod common;
 
-use common::{any_scalar, any_vector, call_checking_unchanged_on_err, finite_vector, is_finite, positive_scalar};
+use common::{
+    any_scalar, any_vector, call_checking_unchanged_on_err, finite_vector, is_finite, positive_scalar, positive_vector,
+};
 use nalgebra::SVector;
 use orientate::time_scaling::{MinimumJerk, TimeScaling, Trapezoidal};
-use orientate::{GuidanceError, Setpoint, Trajectory, TrajectoryPoint, Waypoint};
+use orientate::{
+    Guidance, GuidanceError, LinearSegment, Reference, Sampler, Setpoint, Trajectory, TrajectoryPoint, Waypoint,
+};
 use proptest::prelude::*;
 
-/// Checks a built time scaling: a finite duration $T > 0$, and finite samples at `time` and at
-/// `fraction` of the way through, or `NonFinite` for a non-finite time.
+/// Relative slack for limits, which hold to within rounding.
+const LIMIT_TOLERANCE: f64 = 1e-9;
+
+/// Checks a built time scaling: a finite duration $T > 0$, finite peaks, and finite samples
+/// within those peaks at `time` and at `fraction` of the way through, or `NonFinite` for a
+/// non-finite time.
 fn check_time_scaling(scaling: &impl TimeScaling<Scalar = f64>, time: f64, fraction: f64) -> Result<(), TestCaseError> {
     let duration = scaling.duration();
     prop_assert!(duration.is_finite() && duration > 0.0);
+    let (peak_rate, peak_acceleration) = (scaling.peak_rate(), scaling.peak_acceleration());
+    prop_assert!(peak_rate.is_finite() && peak_rate >= 0.0);
+    prop_assert!(peak_acceleration.is_finite() && peak_acceleration >= 0.0);
     for time in [time, duration * fraction] {
         match scaling.sample(time) {
             Ok(sample) => {
                 prop_assert!(sample.value.is_finite() && sample.rate.is_finite() && sample.acceleration.is_finite());
+                // Subnormal peaks carry an absolute rounding error of a few smallest subnormals.
+                prop_assert!(sample.rate.abs() <= peak_rate * (1.0 + LIMIT_TOLERANCE) + 1e-320);
+                prop_assert!(sample.acceleration.abs() <= peak_acceleration * (1.0 + LIMIT_TOLERANCE) + 1e-320);
             }
             Err(error) => prop_assert!(error == GuidanceError::NonFinite && !time.is_finite()),
+        }
+    }
+    Ok(())
+}
+
+/// Checks a built segment: exact boundaries, and finite samples at `time` and at `fraction` of
+/// the way through, within the per-axis limits if any were given.
+fn check_segment<S: TimeScaling<Scalar = f64>>(
+    segment: &LinearSegment<f64, 3, S>,
+    limits: Option<(&SVector<f64, 3>, &SVector<f64, 3>)>,
+    time: f64,
+    fraction: f64,
+) -> Result<(), TestCaseError> {
+    let duration = segment.duration();
+    prop_assert!(duration.is_finite() && duration > 0.0);
+    prop_assert_eq!(segment.sample(0.0), Ok(Setpoint::hold(*segment.start())));
+    prop_assert_eq!(segment.sample(duration), Ok(Setpoint::hold(*segment.goal())));
+    for time in [time, duration * fraction] {
+        let Ok(setpoint) = segment.sample(time) else {
+            prop_assert!(!time.is_finite());
+            continue;
+        };
+        prop_assert!(setpoint.is_finite());
+        if let Some((max_velocity, max_acceleration)) = limits {
+            let distance = (segment.goal() - segment.start()).abs();
+            // A per-axis limit over a long move can make the path-parameter limit subnormal,
+            // which rounds with an absolute error of a few smallest subnormals per meter.
+            let slack = distance * 1e-320;
+            let velocity_bound = max_velocity * (1.0 + LIMIT_TOLERANCE) + slack;
+            let acceleration_bound = max_acceleration * (1.0 + LIMIT_TOLERANCE) + slack;
+            prop_assert!(setpoint.velocity.abs() <= velocity_bound, "{setpoint:?}");
+            prop_assert!(setpoint.acceleration.abs() <= acceleration_bound, "{setpoint:?}");
         }
     }
     Ok(())
@@ -113,6 +159,65 @@ proptest! {
                     GuidanceError::NonFinite | GuidanceError::InvalidParameter
                 )),
             }
+        }
+    }
+
+    /// A segment with per-axis limits either builds, meets its boundaries exactly and keeps every
+    /// axis finite and within its limits, or reports why it can't.
+    #[test]
+    fn segments_are_finite_and_within_limits_or_rejected(
+        start in prop_oneof![3 => finite_vector::<3>(), 1 => any_vector::<3>()],
+        goal in prop_oneof![3 => finite_vector::<3>(), 1 => any_vector::<3>()],
+        max_velocity in prop_oneof![3 => positive_vector::<3>(), 1 => any_vector::<3>()],
+        max_acceleration in prop_oneof![3 => positive_vector::<3>(), 1 => any_vector::<3>()],
+        duration in any_scalar(),
+        time in any_scalar(),
+        fraction in 0.0..1.0_f64,
+    ) {
+        let limits = Some((&max_velocity, &max_acceleration));
+        let results = [
+            LinearSegment::trapezoidal(start, goal, max_velocity, max_acceleration)
+                .map(|segment| check_segment(&segment, limits, time, fraction)),
+            LinearSegment::minimum_jerk_with_limits(start, goal, max_velocity, max_acceleration)
+                .map(|segment| check_segment(&segment, limits, time, fraction)),
+            LinearSegment::minimum_jerk(start, goal, duration)
+                .map(|segment| check_segment(&segment, None, time, fraction)),
+        ];
+        for result in results {
+            match result {
+                Ok(check) => check?,
+                Err(error) => prop_assert!(matches!(
+                    error,
+                    GuidanceError::NonFinite | GuidanceError::InvalidParameter
+                )),
+            }
+        }
+    }
+
+    /// A sampler returns finite setpoints, never runs its clock backward or past the end, and
+    /// leaves itself unchanged on every rejected time step.
+    #[test]
+    fn sampler_keeps_the_guidance_contract(
+        start in finite_vector::<3>(),
+        goal in finite_vector::<3>(),
+        duration in positive_scalar(),
+        time_steps in proptest::collection::vec(any_scalar(), 0..24),
+    ) {
+        let segment = LinearSegment::minimum_jerk(start, goal, duration).unwrap();
+        let mut sampler = Sampler::new(segment);
+        for time_step in time_steps {
+            let before = sampler.elapsed();
+            let (result, contract_held) =
+                call_checking_unchanged_on_err(&mut sampler, |sampler| sampler.update(&(), time_step));
+            prop_assert!(contract_held);
+            match result {
+                Ok(setpoint) => prop_assert!(setpoint.is_finite()),
+                Err(error) => prop_assert!(matches!(
+                    error,
+                    GuidanceError::NonFinite | GuidanceError::InvalidParameter
+                )),
+            }
+            prop_assert!(sampler.elapsed() >= before && sampler.elapsed() <= duration);
         }
     }
 

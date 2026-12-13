@@ -8,6 +8,22 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- `segment::LinearSegment`: straight-line, rest-to-rest moves in $N$ dimensions along any time
+  scaling. `minimum_jerk` takes a duration; `minimum_jerk_with_limits` and `trapezoidal` take
+  per-axis velocity and acceleration limits and give the fastest move within them, with every
+  axis synchronized and the slowest one setting the duration (#21, #22, #36).
+- `reference::Reference`, a setpoint as a function of time, and `Sampler`, the guidance law that
+  plays a reference back with velocity and acceleration feedforward (#35).
+- `TimeScaling::peak_rate` and `TimeScaling::peak_acceleration`.
+- docs/design.md decisions 16 to 20: concrete spaces with a shared time scaling, per-axis limits,
+  references and the sampler, and the `serde` wire format (#23).
+
+### Changed
+
+- `TimeScaling` has two new required methods, `peak_rate` and `peak_acceleration`.
+
 ## [0.1.0] - 2026-12-12
 
 The generic core: contracts, design decisions, a simulation plant and the safety property tests.

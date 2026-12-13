@@ -6,13 +6,18 @@
 //! angles, or any other vector of coordinates. It is `no_std`, never allocates and never
 //! panics, so the same code runs in a simulation and on a microcontroller.
 //!
-//! **Status:** pre-release. The contracts are in place; guidance laws arrive as laid out in the
-//! README roadmap.
+//! **Status:** pre-release. The contracts are in place, with the first configuration-space law: a
+//! [`Sampler`] playing back a [`LinearSegment`]. More laws arrive as laid out in the README
+//! roadmap.
 //!
 //! - [`guidance`]: the [`Guidance`] trait and the configuration-space [`Setpoint`]
 //! - [`waypoint`]: [`Waypoint`], a configuration to reach
 //! - [`trajectory`]: [`Trajectory`], a fixed-capacity, time-parameterized sequence of setpoints
 //! - [`time_scaling`]: rest-to-rest time scalings $s(t)$ (minimum jerk, trapezoidal)
+//! - [`segment`]: [`LinearSegment`], a straight-line move along a time scaling, with per-axis
+//!   limits
+//! - [`reference`](mod@reference): the [`Reference`] trait, a setpoint as a function of time, and [`Sampler`],
+//!   the guidance law that plays one back
 //! - [`mission`]: waypoint sequencing (v0.2, planned)
 //! - [`vehicle`]: vehicle path following and homing (v0.3 and v0.4, planned)
 //! - [`error`]: [`GuidanceError`], returned by every fallible call
@@ -50,6 +55,8 @@
 pub mod error;
 pub mod guidance;
 pub mod mission;
+pub mod reference;
+pub mod segment;
 pub mod time_scaling;
 pub mod trajectory;
 pub mod vehicle;
@@ -62,6 +69,10 @@ mod validate;
 pub use error::GuidanceError;
 /// Re-export of the guidance trait and the configuration-space setpoint.
 pub use guidance::{Guidance, Setpoint};
+/// Re-export of the time-indexed reference trait and the law that samples it.
+pub use reference::{Reference, Sampler};
+/// Re-export of the straight-line segment.
+pub use segment::LinearSegment;
 /// Re-export of the trajectory container and its samples.
 pub use trajectory::{Trajectory, TrajectoryPoint};
 /// Re-export of the waypoint and its builder.

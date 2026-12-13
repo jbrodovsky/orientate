@@ -5,13 +5,9 @@
 //! contract with the companion computer for time-indexed motion: plain data, no heap, the
 //! capacity `CAP` chosen at compile time.
 //!
-//! Generation (minimum jerk, trapezoidal velocity) and a time-indexed sampler arrive in v0.2.
-//! The minimum-jerk profile between rest-to-rest boundary conditions over duration $T$, with
-//! $\tau = t / T$, will be:
-//!
-//! ```math
-//! q(t) = q_0 + (q_f - q_0)\left( 10\tau^3 - 15\tau^4 + 6\tau^5 \right)
-//! ```
+//! To generate motion rather than store it, use a [`LinearSegment`](crate::LinearSegment); to
+//! play a reference back as a guidance law, use a [`Sampler`](crate::Sampler). Sampling a stored
+//! trajectory between its points (cubic and quintic via points) is planned for v0.2.
 //!
 //! # Examples
 //!
