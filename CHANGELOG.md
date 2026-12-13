@@ -17,6 +17,10 @@ minor version bump (0.x) may contain breaking changes.
 - `reference::Reference`, a setpoint as a function of time, and `Sampler`, the guidance law that
   plays a reference back with velocity and acceleration feedforward (#35).
 - `TimeScaling::peak_rate` and `TimeScaling::peak_acceleration`.
+- `orientate-sim` (unpublished): `arm::TwoLinkArm`, a kinematic planar 2-link arm with forward
+  kinematics, and `metrics::AxisLimits` with `LimitMetrics`, which count the samples of a
+  reference or a plant that break per-joint limits, and by how far. The `two_link_arm` example
+  and closed-loop tests drive the arm with joint-space trajectories (#39).
 - docs/design.md decisions 16 to 20: concrete spaces with a shared time scaling, per-axis limits,
   references and the sampler, and the `serde` wire format (#23).
 

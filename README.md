@@ -6,7 +6,8 @@ that don't care what the state is.
 > **Status:** v0.1.0, tagged on GitHub but not yet on crates.io. The contracts (`Guidance`,
 > `Setpoint`, `Waypoint`, `Trajectory`) are in place and the core builds for desktop and
 > bare-metal targets. v0.2 trajectory generation is under way: straight-line segments with
-> per-axis limits and the sampler that plays them back. See the [roadmap](#roadmap).
+> per-axis limits and the sampler that plays them back, verified on a 2-link arm sim. See the
+> [roadmap](#roadmap).
 
 ## Thesis
 
@@ -108,10 +109,13 @@ pub trait Guidance {
 
 ```
 orientate/       core: Guidance, Setpoint, Waypoint, Trajectory, GuidanceError; vehicle laws (no_std, no heap)
-orientate-sim/   desktop simulator: plants, disturbances, tracking metrics (unpublished)
+orientate-sim/   desktop simulator: plants, a 2-link arm, tracking and limit metrics (unpublished)
 xtask/           repository tooling (`cargo xtask doc-lint`)
 docs/            user guide (MkDocs); docs/design.md records design decisions
 ```
+
+To see a joint-space move on the planar arm, with its tracking error and joint-limit checks, run
+`cargo run -p orientate-sim --example two_link_arm`.
 
 ## Feature flags
 
