@@ -8,27 +8,35 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-12
+
+The generic core: contracts, design decisions, a simulation plant and the safety property tests.
+Tagged on GitHub only; the first crates.io release is 0.2.0.
+
 ### Added
 
 - The domain-generic core over an $N$-dimensional configuration space (`nalgebra::SVector<T, N>`,
   generic real scalar): the `Guidance` trait, `Setpoint`, `Waypoint` with `WaypointBuilder`,
   and the fixed-capacity `Trajectory` with `TrajectoryPoint`. `nalgebra` is re-exported.
-- `time_scaling`: the `TimeScaling` trait and rest-to-rest `MinimumJerk` (fixed duration or
-  fastest within rate and acceleration limits) and `Trapezoidal` (with triangle fallback)
-  scalings.
-- `vehicle` module for path following and homing (planned).
-- `orientate-sim`: an N-axis double-integrator plant and tracking metrics.
-- Property tests for the safety invariants (finite outputs, capacity, unchanged on error).
-
+- `GuidanceError`, with the unchanged-on-error contract.
+- `time_scaling`, an early part of the 0.2 trajectory generation: the `TimeScaling` trait and
+  rest-to-rest `MinimumJerk` (fixed duration or fastest within rate and acceleration limits) and
+  `Trapezoidal` (with triangle fallback) scalings. Its API may still change in 0.2.
+- Stubs for the planned `mission` (waypoint sequencing) and `vehicle` (path following and
+  homing) modules.
+- The `std` feature. The core is `no_std` without it and builds for `thumbv7em-none-eabihf`.
+- `orientate-sim` (unpublished): an $N$-axis double-integrator plant with per-axis saturation,
+  tracking metrics, and a closed-loop harness that runs any configuration-space `Guidance`.
+- Property tests for the safety invariants (finite outputs, capacity, unchanged on error), with
+  reusable strategies for later guidance laws.
 - The workspace: the `no_std`, allocation-free core crate `orientate`, the unpublished desktop
   simulator `orientate-sim`, and `xtask`.
-- `GuidanceError`, with the unchanged-on-error contract.
-- The `std` feature. The core builds for `thumbv7em-none-eabihf`.
 - The lint policy, doc-comment standard (`cargo xtask doc-lint`), KaTeX math in rustdoc, CI and
   a `justfile` that mirrors it, all shared with `estimate` and `regulate`.
 - The README (thesis, scope, non-goals, design principles and roadmap), `docs/design.md` and the
-  MkDocs user guide, rewritten for domain-generic guidance.
+  MkDocs user guide, written for domain-generic guidance.
 - Community files: CONTRIBUTING, CITATION, CODE_OF_CONDUCT, SECURITY, and issue and pull
   request templates.
 
-[Unreleased]: https://github.com/jbrodovsky/orientate/commits/main
+[Unreleased]: https://github.com/jbrodovsky/orientate/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/jbrodovsky/orientate/releases/tag/v0.1.0

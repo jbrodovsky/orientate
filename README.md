@@ -3,9 +3,9 @@
 Guidance in Rust, written the way the math is written: waypoints, trajectories and guidance laws
 that don't care what the state is.
 
-> **Status:** pre-release, not yet published. The contracts (`Guidance`, `Setpoint`,
-> `Waypoint`, `Trajectory`) are in place and the core builds for desktop and bare-metal
-> targets; no guidance law is implemented yet. See the [roadmap](#roadmap).
+> **Status:** v0.1.0, tagged on GitHub but not yet on crates.io. The contracts (`Guidance`,
+> `Setpoint`, `Waypoint`, `Trajectory`) are in place and the core builds for desktop and
+> bare-metal targets; no guidance law is implemented yet. See the [roadmap](#roadmap).
 
 ## Thesis
 
