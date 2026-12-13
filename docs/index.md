@@ -7,9 +7,9 @@ Guidance turns a plan into setpoints. The core works on configurations $q \in \m
 whatever their axes mean, and returns a position with velocity and acceleration feedforward for
 a controller to track. The core is `no_std`, never allocates and never panics.
 
-!!! warning "Status: pre-release"
-    Not yet published. The contracts (`Guidance`, `Setpoint`, `Waypoint`, `Trajectory`) are in
-    place; no guidance law is implemented yet.
+!!! warning "Status: v0.1.0"
+    Tagged on GitHub, not yet on crates.io. The contracts (`Guidance`, `Setpoint`, `Waypoint`,
+    `Trajectory`) are in place; no guidance law is implemented yet.
 
 ## An example law
 

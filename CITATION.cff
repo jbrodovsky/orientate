@@ -3,9 +3,9 @@ message: "If you use this software, please cite it using the metadata from this 
 type: software
 title: orientate
 abstract: >-
-  Embedded GNC guidance in Rust, written the way the math is written: waypoint sequencing, path
-  following, proportional navigation and trajectory generation that turn a mission into
-  setpoints, in one no_std, allocation-free, panic-free API.
+  Guidance in Rust, written the way the math is written: waypoints, trajectories and guidance
+  laws over an N-dimensional configuration space (a vehicle position or the joints of a robot
+  arm) that turn a plan into setpoints, in one no_std, allocation-free, panic-free API.
 authors:
   - family-names: Brodovsky
     given-names: James
@@ -15,11 +15,13 @@ url: "https://github.com/jbrodovsky/orientate"
 license:
   - MIT
   - Apache-2.0
-version: 0.0.1
+version: 0.1.0
+date-released: "2026-12-12"
 keywords:
-  - gnc guidance
+  - guidance
+  - trajectory generation
   - path following
-  - proportional navigation
+  - robotics
   - guidance navigation and control
   - rust
   - no_std

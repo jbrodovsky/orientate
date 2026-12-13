@@ -112,14 +112,16 @@ Correctness is verified, not claimed. A new guidance law merges only with eviden
 what its equation says, following the README's
 [verification strategy](README.md#verification-strategy):
 
-- **Analytic ground truth:** cross-track error convergence rates for LOS, zero-miss intercepts
-  for proportional navigation against non-maneuvering targets, and boundary conditions of
-  generated trajectories.
-- **Closed-loop metrics:** cross-track error, miss distance and time to waypoint in
-  `orientate-sim`, with and without wind and current.
-- **Safety properties:** `proptest` checks that commands stay finite and within limits, that
-  missions never index past their capacity, and that a failed step leaves the guidance state
-  unchanged.
+- **Analytic ground truth:** boundary conditions and limits of generated trajectories,
+  cross-track error convergence rates for LOS, and zero-miss intercepts for proportional
+  navigation against non-maneuvering targets.
+- **Closed-loop metrics:** tracking error on the $N$-axis double integrator in `orientate-sim`
+  for configuration-space laws; cross-track error, miss distance and time to waypoint, with and
+  without wind and current, for vehicle laws.
+- **Safety properties:** `proptest` checks that setpoints stay finite and within limits, that
+  fixed-capacity storage never indexes past its capacity, and that a failed call leaves the
+  guidance state unchanged. Reuse the strategies and the unchanged-on-error check in
+  [`orientate/tests/common`](orientate/tests/common/mod.rs).
 
 ## Pull requests
 

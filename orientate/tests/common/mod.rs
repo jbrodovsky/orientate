@@ -1,8 +1,8 @@
 //! Shared property-test harness for the safety invariants (#9).
 //!
-//! Strategies generate finite and adversarial inputs; the `assert_*` helpers state the
-//! invariants every guidance law must keep. Each test file uses `mod common;` and picks what it
-//! needs, so later laws reuse the same checks.
+//! Strategies generate finite and adversarial inputs, and [`call_checking_unchanged_on_err`]
+//! checks the unchanged-on-error contract every guidance law must keep. Each test file uses
+//! `mod common;` and picks what it needs, so later laws reuse the same checks.
 
 use nalgebra::SVector;
 use proptest::prelude::*;

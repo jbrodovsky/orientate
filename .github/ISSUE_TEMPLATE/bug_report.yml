@@ -1,5 +1,5 @@
 name: Bug report
-description: Something is wrong, such as a crash, a panic, a wrong guidance command or a build failure.
+description: Something is wrong, such as a crash, a panic, a wrong setpoint or a build failure.
 labels: [bug]
 body:
   - type: markdown
@@ -12,7 +12,7 @@ body:
     attributes:
       label: Version or commit
       description: The crate version, or the git commit you built from.
-      placeholder: 0.0.1 / a105fae
+      placeholder: 0.1.0 / a105fae
     validations:
       required: true
   - type: checkboxes
@@ -33,7 +33,7 @@ body:
     id: reproduction
     attributes:
       label: Minimal reproduction
-      description: The smallest mission, vehicle state and inputs that show the problem.
+      description: The smallest waypoints, trajectory, state and inputs that show the problem.
       render: rust
     validations:
       required: true
