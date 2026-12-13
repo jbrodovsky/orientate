@@ -10,7 +10,7 @@
 //! ```
 //!
 //! so a controller tracks the setpoint with its velocity and acceleration feedforward. The law
-//! is open loop: it reads no state, and holds the reference's final setpoint once $t_k \ge T$.
+//! is open loop: it reads no state, and holds the reference's end at rest once $t_k \ge T$.
 //!
 //! # Examples
 //!
@@ -43,9 +43,12 @@ use crate::{Guidance, GuidanceError};
 /// # For implementors
 ///
 /// - `duration` is finite and $\ge 0$.
-/// - `sample` returns [`GuidanceError::NonFinite`] for a NaN or $\pm\infty$ time, holds $r(0)$
-///   for $t < 0$ and $r(T)$ for $t > T$, and returns a finite setpoint within the reference's
-///   limits for every finite time.
+/// - `sample` returns [`GuidanceError::NonFinite`] for a NaN or $\pm\infty$ time, and a finite
+///   setpoint within the reference's limits for every finite time.
+/// - Outside $[0, T)$ it holds still: the start configuration at rest for $t < 0$, and the end
+///   configuration at rest for $t \ge T$. A reference that ends in motion therefore stops at
+///   $T$, rather than commanding a velocity at a fixed position. One that starts in motion, such
+///   as a replan from the current state, keeps that velocity at $t = 0$.
 ///
 /// # Examples
 ///
@@ -74,7 +77,7 @@ use crate::{Guidance, GuidanceError};
 ///             return Err(GuidanceError::NonFinite);
 ///         }
 ///         let held_time = time.clamp(0.0, self.duration);
-///         let moving = time > 0.0 && time < self.duration;
+///         let moving = (0.0..self.duration).contains(&time);
 ///         let velocity = if moving { self.rate } else { 0.0 };
 ///         Ok(Setpoint::new(Vector1::new(self.rate * held_time), Vector1::new(velocity), Vector1::zeros()))
 ///     }
@@ -82,7 +85,7 @@ use crate::{Guidance, GuidanceError};
 ///
 /// let ramp = Ramp { rate: 2.0, duration: 3.0 };
 /// assert_eq!(ramp.sample(1.0)?.position.x, 2.0);
-/// assert_eq!(ramp.sample(10.0)?.position.x, 6.0);
+/// assert_eq!(ramp.sample(10.0)?, Setpoint::hold(Vector1::new(6.0)));
 /// # Ok::<(), GuidanceError>(())
 /// ```
 pub trait Reference {
@@ -119,7 +122,7 @@ pub trait Reference {
     ///
     /// # Returns
     ///
-    /// The setpoint $r(t)$, held at the boundary outside $[0, T]$.
+    /// The setpoint $r(t)$: the start at rest before $t = 0$, the end at rest from $t = T$ on.
     ///
     /// # Errors
     ///
@@ -145,7 +148,7 @@ pub trait Reference {
 /// The first update after [`Sampler::new`] or [`Guidance::reset`] returns $r(0)$: there is no
 /// previous update, so its time step is checked but not added to the clock. Each later update
 /// advances the clock by its time step $\Delta t_k$ and returns $r(t_k)$. The clock stops at
-/// $T$, so it never overflows and the final setpoint is held for as long as the law runs.
+/// $T$, so it never overflows and the end is held at rest for as long as the law runs.
 ///
 /// The law reads no state (`State = ()`); close the loop in the controller that tracks the
 /// setpoint.
@@ -249,7 +252,7 @@ impl<T: RealField + Copy, R: Reference<Scalar = T>> Sampler<R> {
     ///
     /// # Returns
     ///
-    /// `true` once an update has been made at $t_k \ge T$; the final setpoint is then held.
+    /// `true` once an update has been made at $t_k \ge T$; the end is then held at rest.
     ///
     /// # Examples
     ///

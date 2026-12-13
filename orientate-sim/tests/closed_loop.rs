@@ -1,12 +1,14 @@
 //! Closed-loop checks of the configuration-space laws on the double-integrator plant.
 //!
-//! A `Sampler` plays a `LinearSegment` back to a PD tracker with feedforward. With exact
-//! feedforward and zero initial error the plant follows the reference to integration accuracy,
-//! on any number of axes, and a segment built within per-axis limits keeps its feedforward
-//! within them.
+//! A `Sampler` plays a `LinearSegment` or `ViaPoints` back to a PD tracker with feedforward.
+//! With exact feedforward and zero initial error the plant follows the reference to integration
+//! accuracy, on any number of axes, and a segment built within per-axis limits keeps its
+//! feedforward within them.
 
 use nalgebra::SVector;
-use orientate::{Guidance, GuidanceError, LinearSegment, Sampler, Setpoint};
+use orientate::{
+    Guidance, GuidanceError, Interpolation, LinearSegment, Sampler, Setpoint, Trajectory, TrajectoryPoint, ViaPoints,
+};
 use orientate_sim::metrics::TrackingMetrics;
 use orientate_sim::plant::DoubleIntegrator;
 
@@ -130,4 +132,31 @@ fn saturated_plant_lags_but_stays_finite() {
     );
     assert!(plant.position().iter().all(|component| component.is_finite()));
     assert!((goal - plant.position()).norm() < 1e-2);
+}
+
+#[test]
+fn arm_joints_track_via_points_through_motion() {
+    // Four joint-space via points, the middle two passed through in motion.
+    let point = |time: f64, position: [f64; 3], velocity: [f64; 3]| {
+        TrajectoryPoint::new(
+            time,
+            Setpoint::new(SVector::from(position), SVector::from(velocity), SVector::zeros()),
+        )
+    };
+    let points = [
+        point(0.0, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+        point(1.0, [0.5, -0.3, 0.8], [0.6, -0.2, 0.4]),
+        point(2.5, [1.2, 0.1, 1.0], [0.3, 0.4, -0.1]),
+        point(3.5, [1.0, 0.5, 0.9], [0.0, 0.0, 0.0]),
+    ];
+    let trajectory = Trajectory::<f64, 3, 16>::from_points(&points).unwrap();
+    for interpolation in [Interpolation::Quintic, Interpolation::Cubic] {
+        let mut law = Sampler::new(ViaPoints::new(trajectory, interpolation).unwrap());
+        let mut plant = DoubleIntegrator::new(SVector::zeros()).unwrap();
+        let run = run(&mut law, |_| (), &mut plant, 0.001, 5000).unwrap();
+        // As for minimum jerk, the error is the plant's zero-order hold on the feedforward.
+        assert!(run.metrics.max_error().unwrap() < 5e-4, "{interpolation:?}: {run:?}");
+        assert!((SVector::<f64, 3>::from([1.0, 0.5, 0.9]) - plant.position()).norm() < 1e-4);
+        assert!(law.is_complete());
+    }
 }
