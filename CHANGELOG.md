@@ -17,8 +17,12 @@ minor version bump (0.x) may contain breaking changes.
 - `reference::Reference`, a setpoint as a function of time, and `Sampler`, the guidance law that
   plays a reference back with velocity and acceleration feedforward (#35).
 - `TimeScaling::peak_rate` and `TimeScaling::peak_acceleration`.
-- docs/design.md decisions 16 to 20: concrete spaces with a shared time scaling, per-axis limits,
-  references and the sampler, and the `serde` wire format (#23).
+- `mission::Mission`, a fixed-capacity list of waypoints, and `Sequencer`, the guidance law that
+  walks it leg by leg. A waypoint is reached inside its acceptance radius, or past the plane
+  through it normal to the leg (`SwitchingRule`), then held for its hold time. The sequencer's
+  setpoint is its explicit `Progress`: moving, holding, complete or aborted (#6).
+- docs/design.md decisions 16 to 20 and 23: concrete spaces with a shared time scaling, per-axis
+  limits, references and the sampler, the `serde` wire format (#23), and waypoint sequencing.
 
 ### Changed
 

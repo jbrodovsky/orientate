@@ -100,6 +100,21 @@ the three crates are meant to feel like one stack.
     `serde-serialize-no-std`, so it needs no `std`. Deserializing a validated type goes through
     its constructor (`try_from`), so the invariants hold for data read off a link. MAVLink
     mission items are a `vehicle` question for v0.3. Decided by James, 2026-12-12.
+23. **Waypoint sequencing (#6).** A `Mission` is a fixed-capacity, ordered list of waypoints,
+    plain data like a `Trajectory`. A `Sequencer` is the `Guidance` law that walks it: it reads
+    the configuration and returns its `Progress`, an explicit state (moving along leg $i$ from
+    $p_i$ to $q_i$, holding at $q_i$, complete, or aborted) that carries what the next law needs.
+    Sequencing stays a layer above the laws that move the system: an arm follows each leg with a
+    `LinearSegment`, a vehicle with a path follower (v0.3). Leg 0 starts at the configuration of
+    the first update, since there is no previous waypoint. A waypoint is reached inside its
+    acceptance radius or, under `SwitchingRule::AcceptanceRadiusOrLegPlane`, past the plane
+    through it normal to the leg, $(q - q_i) \cdot (q_i - p_i) \ge 0$; the caller chooses,
+    because an arm wants to stop at each waypoint and a vehicle wants to move on after a miss. A
+    hold counts time from the update that reached the waypoint, not time inside the radius. One
+    update makes every switch it can, so waypoints reached together are passed together.
+    `abort` holds a given configuration until `reset`. There is no pause or resume, which is
+    mission logic (README non-goals). A rest-to-rest segment per leg stops at every waypoint;
+    passing through waypoints is what via points are for.
 
 ## Public dependencies (#28)
 

@@ -9,7 +9,8 @@ use common::{
 use nalgebra::SVector;
 use orientate::time_scaling::{MinimumJerk, TimeScaling, Trapezoidal};
 use orientate::{
-    Guidance, GuidanceError, LinearSegment, Reference, Sampler, Setpoint, Trajectory, TrajectoryPoint, Waypoint,
+    Guidance, GuidanceError, LinearSegment, Mission, Progress, Reference, Sampler, Sequencer, Setpoint, SwitchingRule,
+    Trajectory, TrajectoryPoint, Waypoint,
 };
 use proptest::prelude::*;
 
@@ -71,7 +72,168 @@ fn check_segment<S: TimeScaling<Scalar = f64>>(
     Ok(())
 }
 
+/// Whether the switching rule counts `configuration` as reaching `waypoint` on the leg from
+/// `start`, computed apart from the sequencer with plain norms and dot products.
+///
+/// # Returns
+///
+/// `Some` when the answer is clear by a relative margin of $10^{-9}$, and `None` within rounding
+/// of a boundary or where a norm overflows.
+fn reached_by_rule(
+    configuration: &SVector<f64, 3>,
+    start: &SVector<f64, 3>,
+    waypoint: &Waypoint<f64, 3>,
+    leg_plane: bool,
+) -> Option<bool> {
+    let margin = 1e-9;
+    let offset = configuration - waypoint.configuration();
+    let distance = offset.norm();
+    let radius = waypoint.acceptance_radius();
+    if !distance.is_finite() {
+        return None;
+    }
+    let inside = if distance <= radius * (1.0 - margin) {
+        Some(true)
+    } else if distance > radius * (1.0 + margin) {
+        Some(false)
+    } else {
+        None
+    };
+    let leg = waypoint.configuration() - start;
+    if !leg_plane || inside == Some(true) || leg == SVector::<f64, 3>::zeros() {
+        return inside;
+    }
+    let alignment = offset.dot(&leg);
+    let tolerance = margin * distance * leg.norm();
+    if alignment > tolerance {
+        Some(true)
+    } else if alignment < -tolerance {
+        inside
+    } else {
+        inside.filter(|&inside| inside)
+    }
+}
+
+/// How many waypoints a sequencer has reached, and how many it has left behind (reached, and
+/// held for their hold time).
+const fn reached_and_left(progress: Option<Progress<f64, 3>>, count: usize) -> (usize, usize) {
+    match progress {
+        None => (0, 0),
+        Some(Progress::Moving { index, .. }) => (index, index),
+        Some(Progress::Holding { index, .. }) => (index.saturating_add(1), index),
+        Some(Progress::Complete { .. } | Progress::Aborted { .. }) => (count, count),
+    }
+}
+
 proptest! {
+    /// A sequencer passes a waypoint exactly when its rule says it is reached and its hold time
+    /// is up, never goes back, leaves itself unchanged on every rejected update, and completes
+    /// once driven onto each remaining waypoint.
+    ///
+    /// The configurations wander near the waypoints (inside, on and outside their radii, on both
+    /// sides of the leg planes), land on them exactly, jump anywhere finite or not, and come with
+    /// valid and invalid time steps.
+    #[test]
+    fn sequencer_passes_waypoints_exactly_when_reached_and_held(
+        mission in proptest::collection::vec(
+            (finite_vector::<3>(), positive_scalar(), prop_oneof![2 => Just(0.0), 1 => 0.0..2.0_f64]),
+            1..6,
+        ),
+        leg_plane in any::<bool>(),
+        steps in proptest::collection::vec(
+            (
+                0..6_usize,
+                proptest::array::uniform3(-2.0..2.0_f64),
+                0.01..1.0_f64,
+                0..10_u8,
+                any_vector::<3>(),
+                any_scalar(),
+            ),
+            0..40,
+        ),
+    ) {
+        let waypoints: Vec<Waypoint<f64, 3>> = mission
+            .into_iter()
+            .map(|(configuration, radius, hold_time)| {
+                Waypoint::builder(configuration, radius).hold_time(hold_time).build().unwrap()
+            })
+            .collect();
+        let count = waypoints.len();
+        let rule = if leg_plane {
+            SwitchingRule::AcceptanceRadiusOrLegPlane
+        } else {
+            SwitchingRule::AcceptanceRadius
+        };
+        let mission = Mission::<f64, 3, 8>::from_waypoints(&waypoints).unwrap();
+        let mut sequencer = Sequencer::new(mission, rule).unwrap();
+        let mut first_configuration = None;
+        let mut clock = 0.0;
+        let mut reached_at = vec![0.0; count];
+        for (selector, offset, time_step, kind, wild_configuration, wild_time_step) in steps {
+            let near = waypoints.iter().cycle().nth(selector).unwrap();
+            let configuration = match kind {
+                7 => *near.configuration(),
+                8 => wild_configuration,
+                _ => near.configuration() + SVector::from(offset) * near.acceptance_radius(),
+            };
+            // A wild time step only when it is invalid, so the clock stays finite.
+            let time_step = if kind == 9 && !(wild_time_step.is_finite() && wild_time_step > 0.0) {
+                wild_time_step
+            } else {
+                time_step
+            };
+            let before = sequencer.progress();
+            let (result, contract_held) =
+                call_checking_unchanged_on_err(&mut sequencer, |sequencer| sequencer.update(&configuration, time_step));
+            prop_assert!(contract_held);
+            let Ok(progress) = result else {
+                prop_assert!(!(is_finite(&configuration) && time_step.is_finite() && time_step > 0.0));
+                continue;
+            };
+            clock += time_step;
+            let first = *first_configuration.get_or_insert(configuration);
+            let start_of =
+                |index: usize| index.checked_sub(1).map_or(first, |previous| *waypoints[previous].configuration());
+
+            let (reached_before, left_before) = reached_and_left(before, count);
+            let (reached_now, left_now) = reached_and_left(Some(progress), count);
+            prop_assert!(reached_now >= reached_before && left_now >= left_before);
+            for index in reached_before..reached_now {
+                let verdict = reached_by_rule(&configuration, &start_of(index), &waypoints[index], leg_plane);
+                prop_assert_ne!(verdict, Some(false), "passed waypoint {} before reaching it", index);
+                reached_at[index] = clock;
+            }
+            for index in left_before..left_now {
+                let held = clock - reached_at[index];
+                prop_assert!(held >= waypoints[index].hold_time() - 1e-9, "left waypoint {} after {}", index, held);
+            }
+            match progress {
+                Progress::Moving { index, start, waypoint } => {
+                    prop_assert_eq!(start, start_of(index));
+                    prop_assert_eq!(waypoint, waypoints[index]);
+                    let verdict = reached_by_rule(&configuration, &start, &waypoint, leg_plane);
+                    prop_assert_ne!(verdict, Some(true), "missed reaching waypoint {}", index);
+                }
+                Progress::Holding { index, waypoint, elapsed } => {
+                    prop_assert_eq!(waypoint, waypoints[index]);
+                    prop_assert!(elapsed < waypoint.hold_time());
+                    prop_assert!((elapsed - (clock - reached_at[index])).abs() <= 1e-9);
+                }
+                Progress::Complete { waypoint } => prop_assert_eq!(Some(&waypoint), waypoints.last()),
+                Progress::Aborted { .. } => prop_assert!(false, "never aborted"),
+            }
+        }
+
+        // Driven onto each target in turn with steps longer than any hold, it completes.
+        for _ in 0..=count.saturating_mul(2) {
+            let target = sequencer
+                .progress()
+                .map_or_else(|| *waypoints[0].configuration(), |progress| *progress.target());
+            sequencer.update(&target, 3.0).unwrap();
+        }
+        prop_assert!(sequencer.is_complete(), "{:?}", sequencer.progress());
+    }
+
     /// A waypoint either builds with every invariant holding, or reports why it can't.
     #[test]
     fn waypoint_is_valid_or_rejected(

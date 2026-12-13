@@ -6,9 +6,9 @@
 //! angles, or any other vector of coordinates. It is `no_std`, never allocates and never
 //! panics, so the same code runs in a simulation and on a microcontroller.
 //!
-//! **Status:** pre-release. The contracts are in place, with the first configuration-space law: a
-//! [`Sampler`] playing back a [`LinearSegment`]. More laws arrive as laid out in the README
-//! roadmap.
+//! **Status:** pre-release. The contracts are in place, with the first configuration-space laws:
+//! a [`Sampler`] playing back a [`LinearSegment`], and a [`Sequencer`] walking a [`Mission`].
+//! More laws arrive as laid out in the README roadmap.
 //!
 //! - [`guidance`]: the [`Guidance`] trait and the configuration-space [`Setpoint`]
 //! - [`waypoint`]: [`Waypoint`], a configuration to reach
@@ -18,7 +18,8 @@
 //!   limits
 //! - [`reference`](mod@reference): the [`Reference`] trait, a setpoint as a function of time, and [`Sampler`],
 //!   the guidance law that plays one back
-//! - [`mission`]: waypoint sequencing (v0.2, planned)
+//! - [`mission`]: [`Mission`], a fixed-capacity list of waypoints, and [`Sequencer`], the law
+//!   that walks it leg by leg
 //! - [`vehicle`]: vehicle path following and homing (v0.3 and v0.4, planned)
 //! - [`error`]: [`GuidanceError`], returned by every fallible call
 //!
@@ -69,6 +70,8 @@ mod validate;
 pub use error::GuidanceError;
 /// Re-export of the guidance trait and the configuration-space setpoint.
 pub use guidance::{Guidance, Setpoint};
+/// Re-export of the mission, its sequencer, the sequencer's progress and its switching rule.
+pub use mission::{Mission, Progress, Sequencer, SwitchingRule};
 /// Re-export of the time-indexed reference trait and the law that samples it.
 pub use reference::{Reference, Sampler};
 /// Re-export of the straight-line segment.
