@@ -15,8 +15,8 @@ url: "https://github.com/jbrodovsky/orientate"
 license:
   - MIT
   - Apache-2.0
-version: 0.1.0
-date-released: "2026-12-12"
+version: 0.2.0
+date-released: "2026-12-14"
 keywords:
   - guidance
   - trajectory generation

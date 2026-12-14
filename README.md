@@ -3,11 +3,10 @@
 Guidance in Rust, written the way the math is written: waypoints, trajectories and guidance laws
 that don't care what the state is.
 
-> **Status:** v0.1.0, tagged on GitHub but not yet on crates.io. The contracts (`Guidance`,
-> `Setpoint`, `Waypoint`, `Trajectory`) are in place and the core builds for desktop and
-> bare-metal targets. v0.2 trajectory generation is under way: straight-line and orientation
-> (slerp) segments with per-axis limits, cubic and quintic via points, the sampler that plays
-> them back, and waypoint sequencing, verified on a 2-link arm sim. See the
+> **Status:** v0.2.0, on crates.io. The core builds for desktop and bare-metal targets and
+> generates trajectories in $N$ dimensions: straight-line and orientation (slerp) segments with
+> per-axis limits, cubic and quintic via points, the sampler that plays them back, and waypoint
+> sequencing, verified on a 2-link arm sim. Vehicle path following is next. See the
 > [roadmap](#roadmap).
 
 ## Thesis
