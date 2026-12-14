@@ -411,8 +411,8 @@ pub enum Interpolation {
 /// A [`Trajectory`] sampled between its points by piecewise Hermite polynomials.
 ///
 /// Between points $k$ and $k + 1$, with $h_k = t_{k+1} - t_k$ and
-/// $\tau = (t - t_k) / h_k \in [0, 1)$, each axis follows the polynomial that matches both
-/// points:
+/// $\tau = (t - (t_k - t_0)) / h_k \in [0, 1)$, where $t$ is reference time (zero at the first
+/// point), each axis follows the polynomial that matches both points:
 ///
 /// ```math
 /// q(\tau) = q_k + c_1 \tau + c_2 \tau^2 + c_3 \tau^3 + c_4 \tau^4 + c_5 \tau^5, \qquad
@@ -444,7 +444,9 @@ pub enum Interpolation {
 ///
 /// Reference time runs from the first point, $t = 0$ at $t_0$, to the last, $T = t_{n-1} - t_0$.
 /// At each point's time the sample is that point exactly (its position and velocity, and for
-/// the quintic its acceleration). Before the start the first configuration is held at rest; from
+/// the quintic its acceleration). The quintic's acceleration is continuous while $h_k^2$ is a
+/// normal float, so for $h_k$ above about $10^{-154}$ s in `f64` ($10^{-19}$ s in `f32`); on a
+/// shorter interval the $h_k^2 \ddot{q}$ terms underflow. Before the start the first configuration is held at rest; from
 /// $T$ on, the last configuration is held at rest, so a trajectory that ends in motion stops
 /// there. End it with zero velocity and acceleration for a smooth stop.
 ///
@@ -452,7 +454,8 @@ pub enum Interpolation {
 ///
 /// # Invariant
 ///
-/// The trajectory has at least one point, and on every interval the bounds
+/// The trajectory has at least one point, the reference times $t_k - t_0$ are strictly
+/// increasing (so every interval can be sampled), and on every interval the bounds
 /// $\sum_i |c_i|$, $\sum_i i |c_i| / h$ and $\sum_i i (i - 1) |c_i| / h^2$ are finite, so every
 /// sample is finite.
 ///
@@ -496,9 +499,12 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> ViaPoints<T, N, CAP>
     ///
     /// # Errors
     ///
-    /// [`GuidanceError::InvalidParameter`] if the trajectory is empty, or if an interval is so
-    /// short for its change in position, velocity or acceleration that its polynomial
-    /// overflows.
+    /// [`GuidanceError::InvalidParameter`] if the trajectory is empty; if two reference times
+    /// $t_k - t_0$ round to the same value (a gap far smaller than the first time's precision),
+    /// since that interval could never be sampled; or if an interval's bounds overflow. That is
+    /// when an interval is too short for its change in position, velocity or acceleration, or,
+    /// within a few orders of magnitude of the largest float, when the sum of its coefficients
+    /// overflows even though the motion itself would not.
     ///
     /// # Examples
     ///
@@ -522,8 +528,15 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> ViaPoints<T, N, CAP>
         if trajectory.is_empty() {
             return Err(GuidanceError::InvalidParameter);
         }
-        for interval in trajectory.points().windows(2) {
+        let points = trajectory.points();
+        let first_time = points.first().map_or_else(T::zero, |first| first.time);
+        for interval in points.windows(2) {
             if let [start, end] = interval {
+                // `sample` locates an interval by reference time; one of zero width there would
+                // never be sampled, and its start's own time would return its end.
+                if end.time - first_time <= start.time - first_time {
+                    return Err(GuidanceError::InvalidParameter);
+                }
                 Polynomial::new(start, end, interpolation).check_bounds()?;
             }
         }
@@ -729,21 +742,26 @@ impl<T: RealField + Copy, const N: usize> Polynomial<T, N> {
     /// twice, the same way `check_bounds` divides, so with $\tau \le 1$ it stays within the
     /// bounds proved finite there, even when $1 / h^2$ alone would overflow.
     fn evaluate(&self, normalized_time: T) -> Setpoint<T, N> {
-        let tau = normalized_time;
         let position = self.start_position
-            + (self.linear + (self.quadratic + (self.cubic + (self.quartic + self.quintic * tau) * tau) * tau) * tau)
-                * tau;
+            + (self.linear
+                + (self.quadratic
+                    + (self.cubic + (self.quartic + self.quintic * normalized_time) * normalized_time)
+                        * normalized_time)
+                    * normalized_time)
+                * normalized_time;
         let velocity = self.start_velocity
             + (self.quadratic * constant::<T>(2.0)
                 + (self.cubic * constant::<T>(3.0)
-                    + (self.quartic * constant::<T>(4.0) + self.quintic * (constant::<T>(5.0) * tau)) * tau)
-                    * tau)
-                * tau
+                    + (self.quartic * constant::<T>(4.0) + self.quintic * (constant::<T>(5.0) * normalized_time))
+                        * normalized_time)
+                    * normalized_time)
+                * normalized_time
                 / self.step;
         let acceleration = self.start_acceleration
             + (self.cubic * constant::<T>(6.0)
-                + (self.quartic * constant::<T>(12.0) + self.quintic * (constant::<T>(20.0) * tau)) * tau)
-                * tau
+                + (self.quartic * constant::<T>(12.0) + self.quintic * (constant::<T>(20.0) * normalized_time))
+                    * normalized_time)
+                * normalized_time
                 / self.step
                 / self.step;
         Setpoint::new(position, velocity, acceleration)
@@ -1045,6 +1063,25 @@ mod via_point_tests {
         for interpolation in [Interpolation::Cubic, Interpolation::Quintic] {
             assert_eq!(
                 ViaPoints::new(abrupt, interpolation),
+                Err(GuidanceError::InvalidParameter)
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_reference_times_that_round_together() {
+        // Offsets 1e6 and 1e6 + 1e-12 are the same float, so the interval between points 1 and 2
+        // has zero width in reference time and point 1's own time would return point 2.
+        let samples = [
+            point(-1e6, [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]),
+            point(0.0, [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]),
+            point(1e-12, [0.0, 0.0], [1.0, 0.0], [0.0, 0.0]),
+            point(1.0, [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]),
+        ];
+        let collapsed = Trajectory::<f64, 2, 4>::from_points(&samples).unwrap();
+        for interpolation in [Interpolation::Cubic, Interpolation::Quintic] {
+            assert_eq!(
+                ViaPoints::new(collapsed, interpolation),
                 Err(GuidanceError::InvalidParameter)
             );
         }
