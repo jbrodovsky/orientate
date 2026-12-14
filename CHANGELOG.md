@@ -14,11 +14,15 @@ minor version bump (0.x) may contain breaking changes.
   scaling. `minimum_jerk` takes a duration; `minimum_jerk_with_limits` and `trapezoidal` take
   per-axis velocity and acceleration limits and give the fastest move within them, with every
   axis synchronized and the slowest one setting the duration (#21, #22, #36).
-- `reference::Reference`, a setpoint as a function of time, and `Sampler`, the guidance law that
-  plays a reference back with velocity and acceleration feedforward (#35).
+- `reference::Reference`, a setpoint as a function of time that holds still at its ends, and
+  `Sampler`, the guidance law that plays a reference back with velocity and acceleration
+  feedforward (#35).
 - `TimeScaling::peak_rate` and `TimeScaling::peak_acceleration`.
-- docs/design.md decisions 16 to 20 and 22: concrete spaces with a shared time scaling, per-axis
-  limits, references and the sampler, the `serde` wire format (#23), and orientation segments.
+- `trajectory::ViaPoints`: samples a `Trajectory` between its points with cubic ($C^1$) or
+  quintic ($C^2$) Hermite polynomials, so a `Sampler` plays an uploaded trajectory back (#35,
+  #37).
+- docs/design.md decisions 16 to 22: concrete spaces with a shared time scaling, per-axis limits,
+  references and the sampler, the `serde` wire format (#23), via points, and orientation segments.
 - The `serde` feature: `Serialize` and `Deserialize` for `Waypoint`, `Trajectory`,
   `TrajectoryPoint`, `Setpoint` and `OrientationSetpoint`, with or without `std`. A `Waypoint`
   deserializes through its builder and a `Trajectory` (a sequence of points) through `push`, so

@@ -4,13 +4,14 @@
 mod common;
 
 use common::{
-    any_scalar, any_vector, call_checking_unchanged_on_err, finite_vector, is_finite, positive_scalar, positive_vector,
+    any_scalar, any_vector, call_checking_unchanged_on_err, finite_scalar, finite_vector, is_finite, positive_scalar,
+    positive_vector,
 };
 use nalgebra::{Quaternion, SVector, UnitQuaternion};
 use orientate::time_scaling::{MinimumJerk, TimeScaling, Trapezoidal};
 use orientate::{
-    Guidance, GuidanceError, LinearSegment, OrientationSetpoint, Reference, Sampler, Setpoint, SlerpSegment,
-    Trajectory, TrajectoryPoint, Waypoint,
+    Guidance, GuidanceError, Interpolation, LinearSegment, OrientationSetpoint, Reference, Sampler, Setpoint,
+    SlerpSegment, Trajectory, TrajectoryPoint, ViaPoints, Waypoint,
 };
 use proptest::prelude::*;
 
@@ -258,6 +259,52 @@ proptest! {
                     prop_assert!((setpoint.orientation.angle_to(&goal) - (1.0 - path_parameter) * angle).abs() < 1e-9);
                 }
                 Err(error) => prop_assert!(error == GuidanceError::NonFinite && !time.is_finite()),
+            }
+        }
+    }
+
+    /// Via points over any trajectory either build, pass through every point exactly (position
+    /// and velocity, and acceleration for the quintic) and sample finite values everywhere, or
+    /// report that an interval overflows.
+    #[test]
+    fn via_points_meet_their_points_and_stay_finite_or_are_rejected(
+        start_time in finite_scalar(),
+        samples in proptest::collection::vec(
+            (positive_scalar(), finite_vector::<2>(), finite_vector::<2>(), finite_vector::<2>()),
+            1..8,
+        ),
+        time in any_scalar(),
+        fraction in 0.0..1.0_f64,
+    ) {
+        let mut trajectory = Trajectory::<f64, 2, 8>::new();
+        let mut point_time = start_time;
+        for (gap, position, velocity, acceleration) in samples {
+            trajectory.push(TrajectoryPoint::new(point_time, Setpoint::new(position, velocity, acceleration))).unwrap();
+            point_time += gap;
+        }
+        for interpolation in [Interpolation::Cubic, Interpolation::Quintic] {
+            let via_points = match ViaPoints::new(trajectory, interpolation) {
+                Ok(via_points) => via_points,
+                Err(error) => {
+                    prop_assert_eq!(error, GuidanceError::InvalidParameter);
+                    continue;
+                }
+            };
+            let points = trajectory.points();
+            let (_, all_but_last) = points.split_last().unwrap();
+            for point in all_but_last {
+                let sample = via_points.sample(point.time - points[0].time).unwrap();
+                prop_assert_eq!(sample.position, point.setpoint.position);
+                prop_assert_eq!(sample.velocity, point.setpoint.velocity);
+                if interpolation == Interpolation::Quintic {
+                    prop_assert_eq!(sample.acceleration, point.setpoint.acceleration);
+                }
+            }
+            for time in [time, via_points.duration() * fraction] {
+                match via_points.sample(time) {
+                    Ok(setpoint) => prop_assert!(setpoint.is_finite()),
+                    Err(error) => prop_assert!(error == GuidanceError::NonFinite && !time.is_finite()),
+                }
             }
         }
     }
