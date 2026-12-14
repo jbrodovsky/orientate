@@ -192,7 +192,7 @@ pub trait Guidance {
 /// uses `position` as its reference and `velocity` and `acceleration` as feedforward.
 ///
 /// Plain data with public fields: a law guarantees its setpoints are finite, and
-/// [`Setpoint::is_finite`] checks one built by hand.
+/// [`Setpoint::is_finite`] checks one built by hand, or one read with the `serde` feature.
 ///
 /// # Examples
 ///
@@ -205,6 +205,8 @@ pub trait Guidance {
 /// assert!(setpoint.is_finite());
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Setpoint<T: RealField + Copy, const N: usize> {
     /// The reference configuration $q_d$.
     pub position: SVector<T, N>,

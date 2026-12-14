@@ -17,12 +17,18 @@ minor version bump (0.x) may contain breaking changes.
 - `reference::Reference`, a setpoint as a function of time, and `Sampler`, the guidance law that
   plays a reference back with velocity and acceleration feedforward (#35).
 - `TimeScaling::peak_rate` and `TimeScaling::peak_acceleration`.
+- docs/design.md decisions 16 to 20 and 23: concrete spaces with a shared time scaling, per-axis
+  limits, references and the sampler, the `serde` wire format (#23), and waypoint sequencing.
+- The `serde` feature: `Serialize` and `Deserialize` for `Waypoint`, `Trajectory`,
+  `TrajectoryPoint` and `Setpoint`, with or without `std`. A `Waypoint` deserializes through its
+  builder and a `Trajectory` (a sequence of points) through `push`, so data read off a link is
+  checked like data built in code, and nothing is allocated. Unknown fields are rejected, so a
+  misspelled optional field can't silently take its default (#23).
+- `TryFrom<WaypointBuilder>` for `Waypoint`, the same check as `WaypointBuilder::build`.
 - `mission::Mission`, a fixed-capacity list of waypoints, and `Sequencer`, the guidance law that
   walks it leg by leg. A waypoint is reached inside its acceptance radius, or past the plane
   through it normal to the leg (`SwitchingRule`), then held for its hold time. The sequencer's
   setpoint is its explicit `Progress`: moving, holding, complete or aborted (#6).
-- docs/design.md decisions 16 to 20 and 23: concrete spaces with a shared time scaling, per-axis
-  limits, references and the sampler, the `serde` wire format (#23), and waypoint sequencing.
 
 ### Changed
 

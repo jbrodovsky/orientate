@@ -31,7 +31,9 @@ use crate::validate::{finite_vector, non_negative, positive};
 /// # Invariant
 ///
 /// The configuration is finite, the acceptance radius is finite and $> 0$, the speed (if set)
-/// is finite and $> 0$, and the hold time is finite and $\ge 0$.
+/// is finite and $> 0$, and the hold time is finite and $\ge 0$. With the `serde` feature, a
+/// waypoint deserializes through [`WaypointBuilder::build`], so the invariant holds for data read
+/// off a link too; `speed` may be omitted (`None`) and `hold_time` defaults to zero.
 ///
 /// # Examples
 ///
@@ -46,6 +48,7 @@ use crate::validate::{finite_vector, non_negative, positive};
 /// # Ok::<(), GuidanceError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Waypoint<T: RealField + Copy, const N: usize> {
     configuration: SVector<T, N>,
     acceptance_radius: T,
@@ -355,6 +358,57 @@ impl<T: RealField + Copy, const N: usize> WaypointBuilder<T, N> {
     }
 }
 
+/// Builds the waypoint, as [`WaypointBuilder::build`].
+impl<T: RealField + Copy, const N: usize> TryFrom<WaypointBuilder<T, N>> for Waypoint<T, N> {
+    type Error = GuidanceError;
+
+    fn try_from(builder: WaypointBuilder<T, N>) -> Result<Self, GuidanceError> {
+        builder.build()
+    }
+}
+
+/// A waypoint as read off a link, before [`WaypointBuilder::build`] checks it.
+///
+/// Private, so the unchecked form is not public API. An unknown field is an error rather than
+/// ignored, so a misspelled `hold_time` can't silently become a zero hold.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(rename = "Waypoint", deny_unknown_fields)]
+struct WaypointWire<T: RealField + Copy, const N: usize> {
+    configuration: SVector<T, N>,
+    acceptance_radius: T,
+    // A missing `Option` field reads as `None` without `#[serde(default)]`, which would add a
+    // `T: Default` bound.
+    speed: Option<T>,
+    #[serde(default = "zero_hold_time")]
+    hold_time: T,
+}
+
+/// The hold time of a waypoint read without one: move on at once.
+#[cfg(feature = "serde")]
+fn zero_hold_time<T: RealField + Copy>() -> T {
+    T::zero()
+}
+
+/// Reads a waypoint and checks it with [`WaypointBuilder::build`].
+#[cfg(feature = "serde")]
+impl<'de, T, const N: usize> serde::Deserialize<'de> for Waypoint<T, N>
+where
+    T: RealField + Copy + serde::Deserialize<'de>,
+{
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = WaypointWire::<T, N>::deserialize(deserializer)?;
+        WaypointBuilder {
+            configuration: wire.configuration,
+            acceptance_radius: wire.acceptance_radius,
+            speed: wire.speed,
+            hold_time: wire.hold_time,
+        }
+        .build()
+        .map_err(serde::de::Error::custom)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Waypoint;
@@ -400,6 +454,14 @@ mod tests {
         for (result, expected) in cases {
             assert_eq!(result, Err(expected));
         }
+    }
+
+    #[test]
+    fn try_from_builder_checks_like_build() {
+        let builder = Waypoint::builder(Vector2::new(1.0, 2.0), 0.5).speed(1.0);
+        assert_eq!(Waypoint::try_from(builder), builder.build());
+        let bad = Waypoint::builder(Vector2::new(1.0, 2.0), -0.5);
+        assert_eq!(Waypoint::try_from(bad), Err(GuidanceError::InvalidParameter));
     }
 
     #[test]
