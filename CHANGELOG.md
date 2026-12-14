@@ -18,7 +18,10 @@ minor version bump (0.x) may contain breaking changes.
 - Path-following laws: `LineOfSight` (#7), `IntegralLineOfSight`, which cancels a steady
   crosswind or current (#10), `PurePursuit` (#11), and `VectorField` for lines and orbits (#12,
   #13). `CourseRateLimiter` limits how fast any of them turns.
-- docs/design.md decision 24: vehicle laws on plain vectors.
+- `vehicle::path::Loiter`, with `LoiterLimit` and `LoiterProgress`: circling an orbit for a time
+  or a number of turns (#14).
+- `Sequencer::end_hold`, which ends a hold early, such as when a loiter has done its turns.
+- docs/design.md decisions 24 and 25: vehicle laws on plain vectors, and loiter.
 
 ### Changed
 

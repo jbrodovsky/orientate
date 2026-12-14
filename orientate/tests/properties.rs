@@ -11,8 +11,8 @@ use core::f64::consts::{FRAC_PI_2, PI, TAU};
 use nalgebra::{Quaternion, SVector, UnitQuaternion, Vector2};
 use orientate::time_scaling::{MinimumJerk, TimeScaling, Trapezoidal};
 use orientate::vehicle::path::{
-    CourseRateLimiter, CourseSetpoint, IntegralLineOfSight, Line, LineOfSight, Orbit, Path, PathPoint, PathState,
-    PurePursuit, VectorField,
+    CourseRateLimiter, CourseSetpoint, IntegralLineOfSight, Line, LineOfSight, Loiter, LoiterLimit, Orbit, Path,
+    PathPoint, PathState, PurePursuit, VectorField,
 };
 use orientate::vehicle::{Turn, VehicleState};
 use orientate::{
@@ -637,6 +637,45 @@ proptest! {
                     error,
                     GuidanceError::NonFinite | GuidanceError::InvalidParameter
                 )),
+            }
+        }
+    }
+
+    /// A loiter's time never runs backward, its turns stay finite, completion is latched, and
+    /// every rejected update leaves it unchanged.
+    #[test]
+    fn loiter_keeps_the_guidance_contract(
+        center in finite_vector::<2>(),
+        radius in positive_scalar(),
+        positive in any::<bool>(),
+        by_turns in any::<bool>(),
+        limit in positive_scalar(),
+        steps in proptest::collection::vec((any_vector::<2>(), any_scalar()), 0..24),
+    ) {
+        let turn = if positive { Turn::Positive } else { Turn::Negative };
+        let orbit = Orbit::new(center, radius, turn).unwrap();
+        let limit = if by_turns { LoiterLimit::Turns(limit) } else { LoiterLimit::Time(limit) };
+        let mut loiter = Loiter::new(orbit, limit).unwrap();
+        let (mut last_elapsed, mut was_complete) = (0.0, false);
+        for (position, time_step) in steps {
+            let (result, contract_held) =
+                call_checking_unchanged_on_err(&mut loiter, |loiter| loiter.update(&position, time_step));
+            prop_assert!(contract_held);
+            match result {
+                Ok(progress) => {
+                    prop_assert!(progress.elapsed.is_finite() && progress.elapsed >= last_elapsed);
+                    prop_assert!(progress.turns.is_finite());
+                    prop_assert!(progress.complete || !was_complete);
+                    if let LoiterLimit::Time(duration) = limit {
+                        prop_assert_eq!(progress.complete, progress.elapsed >= duration);
+                    }
+                    (last_elapsed, was_complete) = (progress.elapsed, progress.complete);
+                }
+                Err(error) => {
+                    prop_assert!(matches!(error, GuidanceError::NonFinite | GuidanceError::InvalidParameter));
+                    let moderate = is_finite(&position) && time_step > 0.0 && time_step <= 1e3;
+                    prop_assert!(!moderate, "refused {:?} at {}", position, time_step);
+                }
             }
         }
     }

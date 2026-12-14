@@ -26,6 +26,11 @@
 //!
 //! [`CourseRateLimiter`] limits how fast any of them turns the command.
 //!
+//! A vehicle that can't stop holds by circling: a [`Loiter`] counts the time and the turns
+//! about an [`Orbit`]'s center while a law follows the orbit, and reports when its
+//! [`LoiterLimit`] is reached, so a [`Sequencer`](crate::Sequencer) hold can end on turns as well
+//! as time.
+//!
 //! # Examples
 //!
 //! Steering back onto a line from 20 m to its side:
@@ -48,6 +53,7 @@
 
 use nalgebra::{ComplexField, RealField, Vector2};
 
+use crate::reference::compensated_sum;
 use crate::validate::{finite, finite_vector, positive};
 use crate::vehicle::{Turn, VehicleState, wrap_angle};
 use crate::{Guidance, GuidanceError};
@@ -1654,6 +1660,283 @@ impl<T: RealField + Copy> Guidance for CourseRateLimiter<T> {
     }
 }
 
+/// When a [`Loiter`] is complete: after a time, or after a number of turns.
+///
+/// Both count from the first update after [`Loiter::new`] or [`Guidance::reset`].
+///
+/// # Examples
+///
+/// ```
+/// use orientate::vehicle::path::LoiterLimit;
+///
+/// let three_turns = LoiterLimit::Turns(3.0);
+/// assert_ne!(three_turns, LoiterLimit::Time(3.0));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoiterLimit<T: RealField + Copy> {
+    /// Complete once this many seconds have passed, $t \ge t_{\max} > 0$.
+    Time(T),
+    /// Complete once this many turns are swept about the center, $n \ge n_{\max} > 0$.
+    ///
+    /// Turns count in the orbit's direction, and a fraction of a turn is allowed.
+    Turns(T),
+}
+
+/// How far a [`Loiter`] has got: the setpoint it returns.
+///
+/// Plain data, like [`CourseSetpoint`].
+///
+/// # Examples
+///
+/// ```
+/// use orientate::vehicle::path::LoiterProgress;
+///
+/// let progress = LoiterProgress { elapsed: 12.0, turns: 0.4, complete: false };
+/// assert!(!progress.complete);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoiterProgress<T: RealField + Copy> {
+    /// The time $t$ since the first update, in seconds.
+    pub elapsed: T,
+    /// The turns $n$ swept about the center in the orbit's direction.
+    ///
+    /// Net of any swept the other way.
+    pub turns: T,
+    /// Whether the [`LoiterLimit`] has been reached.
+    ///
+    /// Once `true` it stays `true` until [`Guidance::reset`].
+    pub complete: bool,
+}
+
+/// Loitering: circling an orbit's center for a time or a number of turns.
+///
+/// A vehicle that can't stop holds by circling. A `Loiter` doesn't steer: a path-following law
+/// follows [`Loiter::orbit`], and the loiter reads the vehicle's position $p$ each update and
+/// returns its [`LoiterProgress`]. The time $t$ counts from the first update. The turns are the
+/// angle swept about the center $c$ in the orbit's direction $\lambda$,
+///
+/// ```math
+/// n = \frac{1}{2\pi} \sum_k \lambda \operatorname{wrap}\left( \gamma_k - \gamma_{k-1} \right),
+/// \qquad \gamma_k = \operatorname{atan2}\left( (p_k - c)_2, (p_k - c)_1 \right),
+/// ```
+///
+/// counted only while the vehicle is at least half the radius from the center, where its
+/// bearing $\gamma$ is well conditioned. A mission reaches a loiter waypoint at the center, so
+/// the vehicle crosses that inner disk on its way out to the orbit, and a bearing that flips
+/// there by up to half a turn is not counted. Turns swept the wrong way count against the
+/// total. Update often enough that the vehicle moves less than half a turn about the center
+/// between updates.
+///
+/// In a mission, a [`Sequencer`](crate::Sequencer) hold already gives a loiter for a time: follow
+/// an orbit about the waypoint while the progress is
+/// [`Progress::Holding`](crate::Progress::Holding). For turns, give the waypoint a hold time to
+/// act as a timeout and call [`Sequencer::end_hold`](crate::Sequencer::end_hold) once the loiter
+/// is complete.
+///
+/// # Examples
+///
+/// ```
+/// use nalgebra::Vector2;
+/// use orientate::vehicle::Turn;
+/// use orientate::vehicle::path::{Loiter, LoiterLimit, Orbit};
+/// use orientate::{Guidance, GuidanceError};
+///
+/// let orbit = Orbit::new(Vector2::zeros(), 50.0, Turn::Positive)?;
+/// let mut loiter = Loiter::new(orbit, LoiterLimit::Turns(1.0))?;
+/// // Around the orbit at 0.3 rad a step, one turn is complete after 21 steps.
+/// let mut progress = loiter.update(&Vector2::new(50.0, 0.0), 1.0)?;
+/// for step in 1..=21_u8 {
+///     let bearing = 0.3 * f64::from(step);
+///     progress = loiter.update(&(Vector2::new(bearing.cos(), bearing.sin()) * 50.0), 1.0)?;
+///     assert_eq!(progress.complete, step == 21);
+/// }
+/// assert!((progress.turns - 6.3 / core::f64::consts::TAU).abs() < 1e-12);
+/// assert_eq!(progress.elapsed, 21.0);
+/// # Ok::<(), GuidanceError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Loiter<T: RealField + Copy> {
+    orbit: Orbit<T>,
+    limit: LoiterLimit<T>,
+    /// `None` before the first update after `new` or `reset`.
+    tally: Option<LoiterTally<T>>,
+}
+
+/// What a [`Loiter`] has counted so far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LoiterTally<T: RealField + Copy> {
+    /// The bearing $\gamma$ at the last update, `None` if that was inside half the radius.
+    bearing: Option<T>,
+    /// The time $t$, a compensated sum (see `reference::compensated_sum`).
+    elapsed: T,
+    /// The rounding error carried by the time's compensated sum.
+    elapsed_error: T,
+    /// The swept angle $2\pi n$, a compensated sum of signed steps.
+    swept_angle: T,
+    /// The rounding error carried by the swept angle's compensated sum.
+    swept_angle_error: T,
+    /// Whether the limit has been reached.
+    complete: bool,
+}
+
+impl<T: RealField + Copy> Loiter<T> {
+    /// Creates a loiter about an orbit, before its first update.
+    ///
+    /// # Arguments
+    ///
+    /// * `orbit` - The orbit to circle: its center $c$, radius $\rho$ and direction $\lambda$.
+    /// * `limit` - When the loiter is complete.
+    ///
+    /// # Returns
+    ///
+    /// The loiter, with nothing counted yet.
+    ///
+    /// # Errors
+    ///
+    /// [`GuidanceError::NonFinite`] if the limit is a NaN or $\pm\infty$, and
+    /// [`GuidanceError::InvalidParameter`] if it is not $> 0$, or is so many turns that
+    /// $2\pi n_{\max}$ overflows.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector2;
+    /// use orientate::GuidanceError;
+    /// use orientate::vehicle::Turn;
+    /// use orientate::vehicle::path::{Loiter, LoiterLimit, Orbit};
+    ///
+    /// let orbit = Orbit::new(Vector2::zeros(), 50.0, Turn::Negative)?;
+    /// assert!(Loiter::new(orbit, LoiterLimit::Time(60.0)).is_ok());
+    /// assert_eq!(Loiter::new(orbit, LoiterLimit::Turns(0.0)), Err(GuidanceError::InvalidParameter));
+    /// assert_eq!(Loiter::new(orbit, LoiterLimit::Turns(f64::MAX)), Err(GuidanceError::InvalidParameter));
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub fn new(orbit: Orbit<T>, limit: LoiterLimit<T>) -> Result<Self, GuidanceError> {
+        match limit {
+            LoiterLimit::Time(duration) => {
+                positive(duration)?;
+            }
+            LoiterLimit::Turns(turns) => {
+                if !(positive(turns)? * T::two_pi()).is_finite() {
+                    return Err(GuidanceError::InvalidParameter);
+                }
+            }
+        }
+        Ok(Self {
+            orbit,
+            limit,
+            tally: None,
+        })
+    }
+
+    /// The orbit to follow while loitering.
+    ///
+    /// # Returns
+    ///
+    /// The orbit the loiter was built with.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector2;
+    /// use orientate::GuidanceError;
+    /// use orientate::vehicle::Turn;
+    /// use orientate::vehicle::path::{Loiter, LoiterLimit, Orbit};
+    ///
+    /// let orbit = Orbit::new(Vector2::new(10.0, 20.0), 50.0, Turn::Positive)?;
+    /// assert_eq!(Loiter::new(orbit, LoiterLimit::Time(30.0))?.orbit(), &orbit);
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub const fn orbit(&self) -> &Orbit<T> {
+        &self.orbit
+    }
+
+    /// When the loiter is complete.
+    ///
+    /// # Returns
+    ///
+    /// The limit the loiter was built with.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector2;
+    /// use orientate::GuidanceError;
+    /// use orientate::vehicle::Turn;
+    /// use orientate::vehicle::path::{Loiter, LoiterLimit, Orbit};
+    ///
+    /// let orbit = Orbit::new(Vector2::zeros(), 50.0, Turn::Positive)?;
+    /// assert_eq!(Loiter::new(orbit, LoiterLimit::Turns(2.5))?.limit(), LoiterLimit::Turns(2.5));
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub const fn limit(&self) -> LoiterLimit<T> {
+        self.limit
+    }
+}
+
+impl<T: RealField + Copy> Guidance for Loiter<T> {
+    type Scalar = T;
+    type State = Vector2<T>;
+    type Setpoint = LoiterProgress<T>;
+
+    /// Advances the time by $\Delta t_k$ and the swept angle by the step in bearing, then checks
+    /// the limit. The first update after `new` or `reset` counts nothing and records the
+    /// bearing. Both sums are compensated, so a long loiter in `f32` neither drifts nor stalls.
+    fn update(&mut self, position: &Vector2<T>, time_step: T) -> Result<LoiterProgress<T>, GuidanceError> {
+        finite_vector(position)?;
+        let time_step = positive(time_step)?;
+        let offset = position - self.orbit.center;
+        finite_vector(&offset)?;
+        let half_radius = self.orbit.radius / (T::one() + T::one());
+        // The norm can only overflow to +inf, which is outside, as it should be.
+        let bearing = (offset.norm() >= half_radius).then(|| offset.y.atan2(offset.x));
+        let tally = match self.tally {
+            None => LoiterTally {
+                bearing,
+                elapsed: T::zero(),
+                elapsed_error: T::zero(),
+                swept_angle: T::zero(),
+                swept_angle_error: T::zero(),
+                complete: false,
+            },
+            Some(last) => {
+                let (elapsed, elapsed_error) = compensated_sum(last.elapsed, time_step, last.elapsed_error);
+                let swept_step = match (last.bearing, bearing) {
+                    (Some(last_bearing), Some(bearing)) => {
+                        self.orbit.turn.sign::<T>() * wrap_angle(bearing - last_bearing)
+                    }
+                    _ => T::zero(),
+                };
+                let (swept_angle, swept_angle_error) =
+                    signed_compensated_sum(last.swept_angle, swept_step, last.swept_angle_error);
+                LoiterTally {
+                    bearing,
+                    elapsed: finite(elapsed)?,
+                    elapsed_error: finite(elapsed_error)?,
+                    swept_angle: finite(swept_angle)?,
+                    swept_angle_error: finite(swept_angle_error)?,
+                    complete: last.complete,
+                }
+            }
+        };
+        let complete = tally.complete
+            || match self.limit {
+                LoiterLimit::Time(duration) => tally.elapsed >= duration,
+                LoiterLimit::Turns(turns) => tally.swept_angle >= turns * T::two_pi(),
+            };
+        self.tally = Some(LoiterTally { complete, ..tally });
+        Ok(LoiterProgress {
+            elapsed: tally.elapsed,
+            turns: tally.swept_angle / T::two_pi(),
+            complete,
+        })
+    }
+
+    fn reset(&mut self) {
+        self.tally = None;
+    }
+}
+
 /// Wraps the course and checks that the setpoint is finite.
 fn checked_setpoint<T: RealField + Copy>(course: T, course_rate: T) -> Result<CourseSetpoint<T>, GuidanceError> {
     let setpoint = CourseSetpoint::new(wrap_angle(course), course_rate);
@@ -1662,6 +1945,21 @@ fn checked_setpoint<T: RealField + Copy>(course: T, course_rate: T) -> Result<Co
     } else {
         Err(GuidanceError::NonFinite)
     }
+}
+
+/// Adds a step of either sign to a running sum, carrying each addition's rounding error into
+/// the next (Kahan summation).
+///
+/// ```math
+/// y = \delta - c, \qquad s' = s + y, \qquad c' = (s' - s) - y
+/// ```
+///
+/// Unlike `reference::compensated_sum`, which keeps a clock from running backward, the sum may
+/// fall. Returns $(s', c')$.
+fn signed_compensated_sum<T: RealField + Copy>(sum: T, step: T, rounding_error: T) -> (T, T) {
+    let corrected_step = step - rounding_error;
+    let next = sum + corrected_step;
+    (next, (next - sum) - corrected_step)
 }
 
 /// Scales a vector to unit length, dividing by its largest component first so that neither the
@@ -1689,12 +1987,12 @@ fn sinc<T: RealField + Copy>(angle: T) -> T {
 #[cfg(test)]
 mod tests {
     use super::{
-        CourseRateLimiter, CourseSetpoint, IntegralLineOfSight, Line, LineOfSight, Orbit, Path, PathPoint, PathState,
-        PurePursuit, VectorField, sinc, unit,
+        CourseRateLimiter, CourseSetpoint, IntegralLineOfSight, Line, LineOfSight, Loiter, LoiterLimit, Orbit, Path,
+        PathPoint, PathState, PurePursuit, VectorField, signed_compensated_sum, sinc, unit,
     };
     use crate::vehicle::{Turn, VehicleState};
     use crate::{Guidance, GuidanceError};
-    use core::f64::consts::{FRAC_PI_2, FRAC_PI_4, FRAC_PI_6, PI};
+    use core::f64::consts::{FRAC_PI_2, FRAC_PI_4, FRAC_PI_6, PI, TAU};
     use nalgebra::Vector2;
 
     fn close(actual: f64, expected: f64) -> bool {
@@ -2032,6 +2330,159 @@ mod tests {
         let next = slow.update(&CourseSetpoint::new(-1.7e299, 0.0), 1e-3).unwrap();
         assert!((next.course - start.course).abs() <= 1e-9 + 1e-15);
         assert!(next.course > -PI && next.course <= PI);
+    }
+
+    /// A point on a circle of `radius` about `center` at `bearing`.
+    fn on_circle(center: Vector2<f64>, radius: f64, bearing: f64) -> Vector2<f64> {
+        center + Vector2::new(bearing.cos(), bearing.sin()) * radius
+    }
+
+    #[test]
+    fn loiter_completes_on_time_and_stays_complete() {
+        let orbit = Orbit::new(Vector2::new(5.0, 5.0), 20.0, Turn::Positive).unwrap();
+        let mut loiter = Loiter::new(orbit, LoiterLimit::Time(1.0)).unwrap();
+        let parked = Vector2::new(25.0, 5.0);
+        let first = loiter.update(&parked, 0.4).unwrap();
+        assert_eq!((first.elapsed, first.turns, first.complete), (0.0, 0.0, false));
+        assert!(!loiter.update(&parked, 0.4).unwrap().complete);
+        assert!(!loiter.update(&parked, 0.4).unwrap().complete);
+        let done = loiter.update(&parked, 0.4).unwrap();
+        assert!(close(done.elapsed, 1.2));
+        assert!(done.complete && done.turns == 0.0);
+        // Latched, whatever the vehicle does next.
+        assert!(loiter.update(&Vector2::new(5.0, 5.0), 0.1).unwrap().complete);
+        loiter.reset();
+        assert!(!loiter.update(&parked, 0.4).unwrap().complete);
+        assert_eq!(loiter.limit(), LoiterLimit::Time(1.0));
+        assert_eq!(loiter.orbit(), &orbit);
+    }
+
+    #[test]
+    fn loiter_counts_turns_in_the_orbits_direction() {
+        let center = Vector2::new(-3.0, 7.0);
+        let negative = Orbit::new(center, 10.0, Turn::Negative).unwrap();
+        let mut loiter = Loiter::new(negative, LoiterLimit::Turns(1.5)).unwrap();
+        // Negative steps count up on a negative orbit.
+        let mut progress = loiter.update(&on_circle(center, 10.0, 0.0), 0.1).unwrap();
+        for step in 1..=30_u8 {
+            progress = loiter
+                .update(&on_circle(center, 10.0, -0.1 * PI * f64::from(step)), 0.1)
+                .unwrap();
+            assert_eq!(progress.complete, step >= 30, "step {step}");
+        }
+        assert!(close(progress.turns, 1.5));
+        // Steps the other way count against the total but don't undo completion.
+        let back = loiter.update(&on_circle(center, 10.0, -2.9 * PI), 0.1).unwrap();
+        assert!(close(back.turns, 1.45));
+        assert!(back.complete);
+    }
+
+    #[test]
+    fn loiter_ignores_the_bearing_inside_half_the_radius() {
+        let orbit = Orbit::new(Vector2::zeros(), 40.0, Turn::Positive).unwrap();
+        let mut loiter = Loiter::new(orbit, LoiterLimit::Turns(1.0)).unwrap();
+        // Starting at the center and crossing it: the half-turn flip in bearing is not counted.
+        for position in [
+            [0.0, 0.0],
+            [-30.0, -0.1],
+            [-10.0, -0.1],
+            [10.0, 0.1],
+            [30.0, 0.0],
+            [40.0, 0.0],
+        ] {
+            let progress = loiter.update(&Vector2::from(position), 0.5).unwrap();
+            assert_eq!(progress.turns, 0.0, "at {position:?}");
+        }
+        // Out on the orbit, a quarter turn counts.
+        let quarter = loiter.update(&Vector2::new(0.0, 40.0), 0.5).unwrap();
+        assert!(close(quarter.turns, 0.25));
+        // Exactly half the radius out counts as outside.
+        let edge = loiter.update(&Vector2::new(0.0, 20.0), 0.5).unwrap();
+        assert!(close(edge.turns, 0.25));
+    }
+
+    #[test]
+    fn loiter_rejects_bad_input_and_stays_unchanged() {
+        let orbit = Orbit::new(Vector2::new(-1e308, 0.0), 1.0, Turn::Positive).unwrap();
+        let mut loiter = Loiter::new(orbit, LoiterLimit::Turns(2.0)).unwrap();
+        let before = loiter;
+        assert_eq!(
+            loiter.update(&Vector2::new(f64::NAN, 0.0), 0.1),
+            Err(GuidanceError::NonFinite)
+        );
+        assert_eq!(
+            loiter.update(&Vector2::new(-1e308, 0.0), 0.0),
+            Err(GuidanceError::InvalidParameter)
+        );
+        // An offset from the center that overflows.
+        assert_eq!(
+            loiter.update(&Vector2::new(1e308, 0.0), 0.1),
+            Err(GuidanceError::NonFinite)
+        );
+        assert_eq!(loiter, before);
+        // A time that overflows.
+        let near = Vector2::new(-1e308, 2.0);
+        loiter.update(&near, f64::MAX).unwrap();
+        loiter.update(&near, f64::MAX).unwrap();
+        let counted = loiter;
+        assert_eq!(loiter.update(&near, f64::MAX), Err(GuidanceError::NonFinite));
+        assert_eq!(loiter, counted);
+        let center = Orbit::new(Vector2::zeros(), 1.0, Turn::Positive).unwrap();
+        assert_eq!(
+            Loiter::new(center, LoiterLimit::Time(f64::INFINITY)),
+            Err(GuidanceError::NonFinite)
+        );
+        assert_eq!(
+            Loiter::new(center, LoiterLimit::Time(-1.0)),
+            Err(GuidanceError::InvalidParameter)
+        );
+        assert_eq!(
+            Loiter::new(center, LoiterLimit::Turns(f64::NAN)),
+            Err(GuidanceError::NonFinite)
+        );
+    }
+
+    #[test]
+    fn long_loiter_in_f32_neither_drifts_nor_stalls() {
+        // Ten turns at 0.2 rad/s, sampled at 1 kHz: 314 160 updates of 0.2 mrad and 1 ms.
+        let orbit = Orbit::new(Vector2::new(100.0_f32, -50.0), 80.0, Turn::Positive).unwrap();
+        let mut loiter = Loiter::new(orbit, LoiterLimit::Turns(10.0)).unwrap();
+        let center = Vector2::new(100.0, -50.0);
+        let steps = 314_160_u32;
+        let mut progress = loiter
+            .update(&on_circle(center, 80.0, 0.0).cast::<f32>(), 1e-3)
+            .unwrap();
+        for step in 1..=steps {
+            let bearing = 2e-4 * f64::from(step);
+            progress = loiter
+                .update(&on_circle(center, 80.0, bearing).cast::<f32>(), 1e-3)
+                .unwrap();
+        }
+        let expected_turns = 2e-4 * f64::from(steps) / TAU;
+        assert!(
+            (f64::from(progress.turns) - expected_turns).abs() < 1e-4,
+            "{}",
+            progress.turns
+        );
+        assert!(
+            (f64::from(progress.elapsed) - 314.16).abs() < 1e-3,
+            "{}",
+            progress.elapsed
+        );
+        assert!(progress.complete);
+    }
+
+    #[test]
+    fn signed_compensated_sum_carries_rounding_both_ways() {
+        let (mut sum, mut error) = (1e8_f32, 0.0);
+        for _ in 0..1000 {
+            (sum, error) = signed_compensated_sum(sum, 1.0, error);
+        }
+        assert_eq!(sum, 1.00001e8);
+        for _ in 0..1000 {
+            (sum, error) = signed_compensated_sum(sum, -1.0, error);
+        }
+        assert_eq!(sum, 1e8);
     }
 
     #[test]

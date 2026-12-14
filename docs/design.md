@@ -164,6 +164,19 @@ the three crates are meant to feel like one stack.
     separate filter, `CourseRateLimiter`, so a law's own state (the ILOS integral) can be reset
     when the path changes while the limiter still smooths the jump in course. Decided by James,
     2026-12-14.
+25. **Loiter (#14).** A vehicle that can't stop holds by circling. A `Loiter` doesn't steer: a
+    path-following law follows its `Orbit`, and the loiter is a `Guidance` law like
+    `Sequencer`, reading the position and returning its `LoiterProgress` (time, turns, and
+    whether its `LoiterLimit` is reached, latched until reset). Turns are the bearing swept
+    about the center in the orbit's direction, net of any swept the other way, and counted only
+    outside half the radius: a mission reaches a loiter waypoint at the center, and the bearing
+    flips by up to half a turn as the vehicle crosses it on the way out, which must not count.
+    Both sums are compensated, so a long loiter in `f32` neither drifts nor stalls. In a
+    mission the waypoint's hold time is already a loiter for a time. For turns, the hold time
+    becomes a timeout and `Sequencer::end_hold` ends the hold once the loiter is complete; that
+    method is generic, for any hold that ends on something the sequencer can't see. Loiter
+    radius and direction stay with the caller rather than in `Waypoint`, which knows nothing of
+    vehicles (decision 9).
 
 ## Public dependencies (#28)
 
