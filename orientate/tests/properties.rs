@@ -4,15 +4,26 @@
 mod common;
 
 use common::{
-    any_scalar, any_vector, call_checking_unchanged_on_err, finite_vector, is_finite, positive_scalar, positive_vector,
+    any_scalar, any_vector, call_checking_unchanged_on_err, finite_scalar, finite_vector, is_finite, positive_scalar,
+    positive_vector,
 };
-use nalgebra::SVector;
+use nalgebra::{Quaternion, SVector, UnitQuaternion};
 use orientate::time_scaling::{MinimumJerk, TimeScaling, Trapezoidal};
 use orientate::{
-    Guidance, GuidanceError, LinearSegment, Mission, Progress, Reference, Sampler, Sequencer, Setpoint, SwitchingRule,
-    Trajectory, TrajectoryPoint, Waypoint,
+    Guidance, GuidanceError, Interpolation, LinearSegment, Mission, OrientationSetpoint, Progress, Reference, Sampler,
+    Sequencer, Setpoint, SlerpSegment, SwitchingRule, Trajectory, TrajectoryPoint, ViaPoints, Waypoint,
 };
 use proptest::prelude::*;
+
+/// Orientations from every direction in $\mathbb{R}^4$ away from the origin, normalized, so both
+/// signs of each rotation occur.
+fn any_orientation() -> impl Strategy<Value = UnitQuaternion<f64>> {
+    proptest::array::uniform4(-1.0..1.0_f64)
+        .prop_filter("away from the origin", |coords| {
+            coords.iter().map(|coord| coord * coord).sum::<f64>() > 1e-6
+        })
+        .prop_map(|[w, i, j, k]| UnitQuaternion::from_quaternion(Quaternion::new(w, i, j, k)))
+}
 
 /// Relative slack for limits, which hold to within rounding.
 const LIMIT_TOLERANCE: f64 = 1e-9;
@@ -380,6 +391,82 @@ proptest! {
                 )),
             }
             prop_assert!(sampler.elapsed() >= before && sampler.elapsed() <= duration);
+        }
+    }
+
+    /// A slerp segment between any two orientations starts at $q_0$ and ends at $\pm q_f$ bit for
+    /// bit, and every sample is finite and on the shortest arc: $s \theta$ from the start and
+    /// $(1 - s) \theta$ from the goal.
+    #[test]
+    fn slerp_segments_end_exactly_and_stay_on_the_shortest_arc(
+        start in any_orientation(),
+        goal in any_orientation(),
+        duration in positive_scalar(),
+        time in any_scalar(),
+        fraction in 0.0..1.0_f64,
+    ) {
+        let segment = SlerpSegment::minimum_jerk(start, goal, duration).unwrap();
+        let angle = start.angle_to(&goal);
+        prop_assert!((segment.rotation().norm() - angle).abs() < 1e-12);
+        prop_assert_eq!(segment.sample(0.0).unwrap(), OrientationSetpoint::hold(start));
+        let end = segment.sample(duration).unwrap().orientation;
+        prop_assert!(end.coords == goal.coords || end.coords == -goal.coords);
+        for time in [time, duration * fraction] {
+            match segment.sample(time) {
+                Ok(setpoint) => {
+                    prop_assert!(setpoint.is_finite());
+                    let path_parameter = segment.scaling().sample(time).unwrap().value;
+                    prop_assert!((setpoint.orientation.angle_to(&start) - path_parameter * angle).abs() < 1e-9);
+                    prop_assert!((setpoint.orientation.angle_to(&goal) - (1.0 - path_parameter) * angle).abs() < 1e-9);
+                }
+                Err(error) => prop_assert!(error == GuidanceError::NonFinite && !time.is_finite()),
+            }
+        }
+    }
+
+    /// Via points over any trajectory either build, pass through every point exactly (position
+    /// and velocity, and acceleration for the quintic) and sample finite values everywhere, or
+    /// report that an interval overflows.
+    #[test]
+    fn via_points_meet_their_points_and_stay_finite_or_are_rejected(
+        start_time in finite_scalar(),
+        samples in proptest::collection::vec(
+            (positive_scalar(), finite_vector::<2>(), finite_vector::<2>(), finite_vector::<2>()),
+            1..8,
+        ),
+        time in any_scalar(),
+        fraction in 0.0..1.0_f64,
+    ) {
+        let mut trajectory = Trajectory::<f64, 2, 8>::new();
+        let mut point_time = start_time;
+        for (gap, position, velocity, acceleration) in samples {
+            trajectory.push(TrajectoryPoint::new(point_time, Setpoint::new(position, velocity, acceleration))).unwrap();
+            point_time += gap;
+        }
+        for interpolation in [Interpolation::Cubic, Interpolation::Quintic] {
+            let via_points = match ViaPoints::new(trajectory, interpolation) {
+                Ok(via_points) => via_points,
+                Err(error) => {
+                    prop_assert_eq!(error, GuidanceError::InvalidParameter);
+                    continue;
+                }
+            };
+            let points = trajectory.points();
+            let (_, all_but_last) = points.split_last().unwrap();
+            for point in all_but_last {
+                let sample = via_points.sample(point.time - points[0].time).unwrap();
+                prop_assert_eq!(sample.position, point.setpoint.position);
+                prop_assert_eq!(sample.velocity, point.setpoint.velocity);
+                if interpolation == Interpolation::Quintic {
+                    prop_assert_eq!(sample.acceleration, point.setpoint.acceleration);
+                }
+            }
+            for time in [time, via_points.duration() * fraction] {
+                match via_points.sample(time) {
+                    Ok(setpoint) => prop_assert!(setpoint.is_finite()),
+                    Err(error) => prop_assert!(error == GuidanceError::NonFinite && !time.is_finite()),
+                }
+            }
         }
     }
 

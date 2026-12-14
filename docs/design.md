@@ -88,19 +88,48 @@ the three crates are meant to feel like one stack.
     others move proportionally slower. Independent per-axis profiles that share only their start
     and end times were not built: they bend the path off the straight line.
 19. **References and the sampler (#35).** `Reference` is a setpoint as a function of time
-    (`duration`, `sample(t)`), held at the boundary outside $[0, T]$. `Sampler<R: Reference>` is
+    (`duration`, `sample(t)`). Outside $[0, T)$ it holds still: the start configuration at rest
+    before $t = 0$, the end configuration at rest from $T$ on. So a reference that ends in motion
+    stops at $T$ instead of commanding a velocity at a fixed position, while one that starts in
+    motion (a replan from the current state) keeps its velocity at $t = 0$. `Sampler<R: Reference>` is
     the one `Guidance` law that plays any reference back. It is open loop (`State = ()`). The
     first update after `new` or `reset` returns $r(0)$, because there is no previous update to
     measure $\Delta t$ from; each later update advances the clock by $\Delta t_k$, the time
     since the previous update as the trait defines it, and returns $r(t_k)$. A loop that ticks
     at $0, \Delta t, 2\Delta t, \dots$ therefore gets the reference at those times. The clock
-    stops at $T$, so it never overflows and the final setpoint is held.
+    stops at $T$, so it never overflows and the end is held at rest.
 20. **Wire format (#23).** An opt-in `serde` feature derives `Serialize` and `Deserialize` for
     `Waypoint`, `Trajectory`, `TrajectoryPoint` and `Setpoint`, through nalgebra's
     `serde-serialize-no-std`, so it needs no `std`. Deserializing a validated type goes through
     its constructor, so the invariants hold for data read off a link, and an unknown field is an
     error rather than ignored, so a misspelled optional field can't take its default. MAVLink
     mission items are a `vehicle` question for v0.3. Decided by James, 2026-12-12.
+21. **Via points (#37).** `ViaPoints` wraps a `Trajectory` and samples it between points with
+    piecewise Hermite polynomials, chosen by `Interpolation`: cubic matches each point's
+    position and velocity ($C^1$, stored accelerations ignored), quintic matches acceleration
+    too ($C^2$). The caller supplies every point's velocity (and acceleration); choosing them,
+    for example by a natural spline or a heuristic, is a planner question, not one for the core.
+    Reference time is measured from the first point, so absolute timestamps work, and each
+    point's own time returns that point exactly. Construction checks every interval's
+    coefficient bounds, so an interval too short for its change fails once, at `new`, rather
+    than at some later sample. Lookup is a binary search over the points, $O(\log n)$ per
+    sample with nothing cached, so `sample` stays `&self`.
+22. **Orientation segments (#38).** `SlerpSegment` turns from $q_0$ to $q_f$ about the fixed
+    axis of the shortest rotation, $\phi = \operatorname{Log}(q_0^{-1} \otimes q_f)$ with
+    $\lVert \phi \rVert \le \pi$, along any `TimeScaling`, and returns an
+    `OrientationSetpoint`: a `UnitQuaternion` that rotates body-frame vectors into the fixed
+    frame, with angular velocity and acceleration in the body frame (as a gyro measures them,
+    and as a torque feedforward $J \dot{\omega} + \omega \times J \omega$ uses them). Because the
+    body turns about $\phi$ itself, $\omega = \phi \dot{s}$ is a fixed vector in both frames, so
+    per-axis body-rate limits convert to path-parameter limits exactly as for a line; a limit on
+    $\lVert \omega \rVert$ instead is a scaling built with the limits divided by the angle. If
+    $q_f$ is on the far hemisphere the segment ends at $-q_f$, the same rotation, so the
+    quaternion stays continuous; both ends are exact. `orientate-sim` gains the matching plant,
+    a rotational double integrator on $SO(3)$. With the `serde` feature `OrientationSetpoint` is
+    plain data like `Setpoint` (decision 20), with the quaternion as $[x, y, z, w]$. nalgebra
+    reads a `UnitQuaternion` without normalizing it, so the orientation is read through
+    `UnitQuaternion::from_quaternion` instead: normalized, and an error if it is zero or not
+    finite, so a quaternion off a link can't scale the vectors it rotates.
 23. **Waypoint sequencing (#6).** A `Mission` is a fixed-capacity, ordered list of waypoints,
     plain data like a `Trajectory`. A `Sequencer` is the `Guidance` law that walks it: it reads
     the configuration and returns its `Progress`, an explicit state (moving along leg $i$ from

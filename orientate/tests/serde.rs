@@ -4,8 +4,8 @@
 //! and that a validated type read off a link is checked exactly as its constructor checks it.
 #![cfg(feature = "serde")]
 
-use nalgebra::{SVector, Vector2, Vector3};
-use orientate::{Mission, Setpoint, SwitchingRule, Trajectory, TrajectoryPoint, Waypoint};
+use nalgebra::{SVector, Unit, UnitQuaternion, Vector2, Vector3};
+use orientate::{Mission, OrientationSetpoint, Setpoint, SwitchingRule, Trajectory, TrajectoryPoint, Waypoint};
 use proptest::prelude::*;
 
 /// Finite 3-vectors over a wide range.
@@ -115,6 +115,60 @@ fn trajectory_read_off_a_link_is_checked() {
 }
 
 #[test]
+fn orientation_setpoint_round_trips_as_xyzw() {
+    let setpoint = OrientationSetpoint::new(
+        UnitQuaternion::identity(),
+        Vector3::new(0.0, 0.0, 0.1),
+        Vector3::new(0.0, -0.5, 0.0),
+    );
+    let json = serde_json::to_string(&setpoint).unwrap();
+    assert_eq!(
+        json,
+        r#"{"orientation":[0.0,0.0,0.0,1.0],"angular_velocity":[0.0,0.0,0.1],"angular_acceleration":[0.0,-0.5,0.0]}"#
+    );
+    assert_eq!(
+        serde_json::from_str::<OrientationSetpoint<f64>>(&json).unwrap(),
+        setpoint
+    );
+}
+
+#[test]
+fn orientation_read_off_a_link_is_normalized_or_refused() {
+    let read = |orientation: &str| {
+        serde_json::from_str::<OrientationSetpoint<f64>>(&format!(
+            r#"{{"orientation":{orientation},"angular_velocity":[0.0,0.0,0.0],"angular_acceleration":[0.0,0.0,0.0]}}"#
+        ))
+    };
+    // A quaternion of norm 2 is read as the rotation it points along, not as a scaling.
+    let setpoint = read("[0.0,0.0,0.0,2.0]").unwrap();
+    assert_eq!(setpoint.orientation, UnitQuaternion::identity());
+    assert_eq!(setpoint.orientation.norm(), 1.0);
+
+    let error = read("[0.0,0.0,0.0,0.0]").unwrap_err();
+    assert!(
+        error.to_string().contains("parameter is outside its valid range"),
+        "{error}"
+    );
+    // Coordinates whose squares would overflow or underflow still normalize exactly: a half
+    // turn about (1, 1, 0), and the identity.
+    let half_turn = read("[1e200,1e200,0.0,0.0]").unwrap().orientation;
+    assert!((half_turn.norm() - 1.0).abs() <= f64::EPSILON, "{half_turn}");
+    assert!(
+        half_turn.angle_to(&UnitQuaternion::from_scaled_axis(
+            Vector3::new(1.0, 1.0, 0.0).normalize() * core::f64::consts::PI
+        )) < 1e-15
+    );
+    for tiny in ["[0.0,0.0,0.0,3e-161]", "[0.0,0.0,0.0,1e-200]", "[0.0,0.0,0.0,5e-324]"] {
+        assert_eq!(read(tiny).unwrap().orientation, UnitQuaternion::identity(), "{tiny}");
+    }
+    assert!(read("[0.0,0.0,1.0]").is_err());
+
+    let extra = r#"{"orientation":[0.0,0.0,0.0,1.0],"angular_velocity":[0.0,0.0,0.0],"angular_acceleration":[0.0,0.0,0.0],"angular_jerk":[0.0,0.0,0.0]}"#;
+    let error = serde_json::from_str::<OrientationSetpoint<f64>>(extra).unwrap_err();
+    assert!(error.to_string().contains("unknown field `angular_jerk`"), "{error}");
+}
+
+#[test]
 fn mission_is_a_sequence_of_waypoints_and_round_trips() {
     let mission = Mission::<f64, 2, 4>::from_waypoints(&[
         Waypoint::builder(Vector2::new(10.0, 0.0), 0.5)
@@ -188,6 +242,25 @@ proptest! {
         }
         let json = serde_json::to_string(&trajectory).unwrap();
         prop_assert_eq!(serde_json::from_str::<Trajectory<f64, 3, 8>>(&json).unwrap(), trajectory);
+    }
+
+    /// Any orientation setpoint reads back with its vectors bit for bit, and its orientation
+    /// within an ulp: renormalizing a quaternion whose norm rounds to $1 \pm \epsilon$ may move
+    /// its last bit.
+    #[test]
+    fn any_orientation_setpoint_round_trips(
+        axis in finite_vector().prop_filter("a rotation axis", |axis| axis.norm() > 1e-3),
+        angle in -core::f64::consts::PI..core::f64::consts::PI,
+        angular_velocity in finite_vector(),
+        angular_acceleration in finite_vector(),
+    ) {
+        let orientation = UnitQuaternion::from_axis_angle(&Unit::new_normalize(axis), angle);
+        let setpoint = OrientationSetpoint::new(orientation, angular_velocity, angular_acceleration);
+        let json = serde_json::to_string(&setpoint).unwrap();
+        let read = serde_json::from_str::<OrientationSetpoint<f64>>(&json).unwrap();
+        prop_assert_eq!(read.angular_velocity, setpoint.angular_velocity);
+        prop_assert_eq!(read.angular_acceleration, setpoint.angular_acceleration);
+        prop_assert!((read.orientation.coords - setpoint.orientation.coords).amax() <= f64::EPSILON);
     }
 
     /// Any mission reads back bit for bit, optional fields included.
