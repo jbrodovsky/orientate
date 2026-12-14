@@ -257,7 +257,9 @@ impl<T: RealField + Copy> AttitudeDoubleIntegrator<T> {
     ///
     /// # Errors
     ///
-    /// [`GuidanceError::NonFinite`] if `orientation` contains a NaN or $\pm\infty$.
+    /// [`GuidanceError::NonFinite`] if `orientation` contains a NaN or $\pm\infty$, and
+    /// [`GuidanceError::InvalidParameter`] if it is not unit length to within $\sqrt{\epsilon}$
+    /// (as a quaternion built with `new_unchecked` may not be).
     ///
     /// # Examples
     ///
@@ -273,6 +275,9 @@ impl<T: RealField + Copy> AttitudeDoubleIntegrator<T> {
     pub fn new(orientation: UnitQuaternion<T>) -> Result<Self, GuidanceError> {
         if !orientation.coords.iter().all(ComplexField::is_finite) {
             return Err(GuidanceError::NonFinite);
+        }
+        if (orientation.coords.norm() - T::one()).abs() > T::default_epsilon().sqrt() {
+            return Err(GuidanceError::InvalidParameter);
         }
         Ok(Self {
             orientation,

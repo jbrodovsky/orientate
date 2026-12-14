@@ -450,8 +450,9 @@ impl<T: RealField + Copy, S: TimeScaling<Scalar = T>> SlerpSegment<T, S> {
     /// # Errors
     ///
     /// [`GuidanceError::NonFinite`] if `start` or `goal` contains a NaN or $\pm\infty$, and
-    /// [`GuidanceError::InvalidParameter`] if the scaling's duration is not finite and $> 0$, or
-    /// if the peak angular velocity $\lVert \phi \rVert_\infty \dot{s}_{\text{peak}}$ or
+    /// [`GuidanceError::InvalidParameter`] if `start` or `goal` is not unit length (to within
+    /// $\sqrt{\epsilon}$, as a quaternion built with `new_unchecked` may not be), if the scaling's
+    /// duration is not finite and $> 0$, or if the peak angular velocity $\lVert \phi \rVert_\infty \dot{s}_{\text{peak}}$ or
     /// acceleration $\lVert \phi \rVert_\infty \ddot{s}_{\text{peak}}$ overflows.
     ///
     /// # Examples
@@ -629,7 +630,7 @@ impl<T: RealField + Copy> SlerpSegment<T, MinimumJerk<T>> {
     /// * `max_angular_velocity` - The limit $\omega_{\max,j} > 0$ on each body rate
     ///   $|\omega_j|$, in rad/s.
     /// * `max_angular_acceleration` - The limit $\dot{\omega}_{\max,j} > 0$ on each
-    ///   $|\dot{\omega}_j|$, in rad/s².
+    ///   $|\dot{\omega}_j|$, in rad/s$^2$.
     ///
     /// # Returns
     ///
@@ -638,8 +639,8 @@ impl<T: RealField + Copy> SlerpSegment<T, MinimumJerk<T>> {
     /// # Errors
     ///
     /// [`GuidanceError::NonFinite`] if any input contains a NaN or $\pm\infty$, and
-    /// [`GuidanceError::InvalidParameter`] if a limit is not $> 0$, if $q_0$ and $q_f$ are the
-    /// same rotation (so there is no fastest duration), or if the duration is out of range (see
+    /// [`GuidanceError::InvalidParameter`] if a limit is not $> 0$, if $q_0$ or $q_f$ is not unit
+    /// length (as for [`SlerpSegment::new`]), if $q_0$ and $q_f$ are the same rotation (so there is no fastest duration), or if the duration is out of range (see
     /// [`MinimumJerk::with_limits`]).
     ///
     /// # Examples
@@ -691,7 +692,7 @@ impl<T: RealField + Copy> SlerpSegment<T, Trapezoidal<T>> {
     /// * `max_angular_velocity` - The limit $\omega_{\max,j} > 0$ on each body rate
     ///   $|\omega_j|$, in rad/s.
     /// * `max_angular_acceleration` - The limit $\dot{\omega}_{\max,j} > 0$ on each
-    ///   $|\dot{\omega}_j|$, in rad/s².
+    ///   $|\dot{\omega}_j|$, in rad/s$^2$.
     ///
     /// # Returns
     ///
@@ -700,8 +701,8 @@ impl<T: RealField + Copy> SlerpSegment<T, Trapezoidal<T>> {
     /// # Errors
     ///
     /// [`GuidanceError::NonFinite`] if any input contains a NaN or $\pm\infty$, and
-    /// [`GuidanceError::InvalidParameter`] if a limit is not $> 0$, if $q_0$ and $q_f$ are the
-    /// same rotation (so there is no fastest duration), or if the duration is out of range (see
+    /// [`GuidanceError::InvalidParameter`] if a limit is not $> 0$, if $q_0$ or $q_f$ is not unit
+    /// length (as for [`SlerpSegment::new`]), if $q_0$ and $q_f$ are the same rotation (so there is no fastest duration), or if the duration is out of range (see
     /// [`Trapezoidal::new`]).
     ///
     /// # Examples
@@ -796,8 +797,10 @@ fn rotation<T: RealField + Copy>(
     start: &UnitQuaternion<T>,
     goal: &UnitQuaternion<T>,
 ) -> Result<(Vector3<T>, UnitQuaternion<T>), GuidanceError> {
-    finite_vector(&start.coords)?;
-    finite_vector(&goal.coords)?;
+    for orientation in [start, goal] {
+        finite_vector(&orientation.coords)?;
+        unit_norm(orientation)?;
+    }
     let relative = start.inverse() * goal;
     let rotation = relative.scaled_axis();
     finite_vector(&rotation).map_err(|_| GuidanceError::InvalidParameter)?;
@@ -807,6 +810,24 @@ fn rotation<T: RealField + Copy>(
         *goal
     };
     Ok((rotation, end))
+}
+
+/// Checks that a quaternion is a rotation: unit length to within $\sqrt{\epsilon}$.
+///
+/// ```math
+/// \left| \lVert q \rVert - 1 \right| \le \sqrt{\epsilon}
+/// ```
+///
+/// `UnitQuaternion::new_unchecked`, and nalgebra's own `Unit` deserializer, wrap a quaternion of
+/// any norm, and one that is not unit length scales every vector it rotates. The tolerance allows
+/// the drift of a long chain of products.
+fn unit_norm<T: RealField + Copy>(orientation: &UnitQuaternion<T>) -> Result<(), GuidanceError> {
+    let tolerance = T::default_epsilon().sqrt();
+    if (orientation.coords.norm() - T::one()).abs() <= tolerance {
+        Ok(())
+    } else {
+        Err(GuidanceError::InvalidParameter)
+    }
 }
 
 /// Converts per-axis limits to limits on the path parameter, from the axis that needs longest.
@@ -1098,6 +1119,22 @@ mod slerp_tests {
             );
             previous = now.orientation;
         }
+    }
+
+    #[test]
+    fn rejects_quaternions_that_are_not_unit_length() {
+        let doubled = UnitQuaternion::new_unchecked(Quaternion::new(2.0, 0.0, 0.0, 0.0));
+        assert_eq!(
+            SlerpSegment::minimum_jerk(doubled, goal(), 1.0),
+            Err(GuidanceError::InvalidParameter)
+        );
+        assert_eq!(
+            SlerpSegment::minimum_jerk(start(), doubled, 1.0),
+            Err(GuidanceError::InvalidParameter)
+        );
+        // Drift of a few ulps, as from a chain of products, is accepted.
+        let drifted = UnitQuaternion::new_unchecked(start().into_inner() * (1.0 + 4.0 * f64::EPSILON));
+        assert!(SlerpSegment::minimum_jerk(drifted, goal(), 1.0).is_ok());
     }
 
     #[test]

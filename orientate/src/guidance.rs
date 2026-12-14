@@ -427,12 +427,14 @@ impl<T: RealField + Copy> OrientationSetpoint<T> {
 /// nalgebra's own `Unit` deserializer wraps the value as it is, so a quaternion of norm 2 would
 /// pass as a rotation and scale every vector it rotated. Here $q$ becomes $q / \lVert q \rVert$,
 /// as in [`UnitQuaternion::from_quaternion`], which keeps a quaternion written by this crate
-/// within an ulp of itself.
+/// within an ulp of itself. $q$ is first divided by its largest coordinate, so the sum of squares
+/// is in $[1, 4]$ and the norm neither underflows for tiny coordinates nor overflows for huge
+/// ones: any finite, nonzero quaternion becomes a unit one.
 ///
 /// # Errors
 ///
-/// A deserializer error for a quaternion with a NaN or $\pm\infty$ coordinate or an overflowing
-/// norm ([`GuidanceError::NonFinite`]), or for the zero quaternion, which is no rotation
+/// A deserializer error for a quaternion with a NaN or $\pm\infty$ coordinate
+/// ([`GuidanceError::NonFinite`]), or for the zero quaternion, which is no rotation
 /// ([`GuidanceError::InvalidParameter`]).
 #[cfg(feature = "serde")]
 fn deserialize_unit_quaternion<'de, D, T>(deserializer: D) -> Result<UnitQuaternion<T>, D::Error>
@@ -441,14 +443,15 @@ where
     T: RealField + Copy + serde::Deserialize<'de>,
 {
     let quaternion = <nalgebra::Quaternion<T> as serde::Deserialize>::deserialize(deserializer)?;
-    let norm = quaternion.norm();
-    if !(quaternion.coords.iter().all(ComplexField::is_finite) && norm.is_finite()) {
+    if !quaternion.coords.iter().all(ComplexField::is_finite) {
         return Err(serde::de::Error::custom(GuidanceError::NonFinite));
     }
-    if norm <= T::zero() {
+    let largest_coordinate = quaternion.coords.amax();
+    if largest_coordinate <= T::zero() {
         return Err(serde::de::Error::custom(GuidanceError::InvalidParameter));
     }
-    Ok(UnitQuaternion::from_quaternion(quaternion))
+    let scaled = nalgebra::Quaternion::from_vector(quaternion.coords.unscale(largest_coordinate));
+    Ok(UnitQuaternion::from_quaternion(scaled))
 }
 
 #[cfg(test)]

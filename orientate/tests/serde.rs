@@ -149,9 +149,18 @@ fn orientation_read_off_a_link_is_normalized_or_refused() {
         error.to_string().contains("parameter is outside its valid range"),
         "{error}"
     );
-    // Finite coordinates whose norm overflows.
-    let error = read("[1e200,1e200,0.0,0.0]").unwrap_err();
-    assert!(error.to_string().contains("non-finite value encountered"), "{error}");
+    // Coordinates whose squares would overflow or underflow still normalize exactly: a half
+    // turn about (1, 1, 0), and the identity.
+    let half_turn = read("[1e200,1e200,0.0,0.0]").unwrap().orientation;
+    assert!((half_turn.norm() - 1.0).abs() <= f64::EPSILON, "{half_turn}");
+    assert!(
+        half_turn.angle_to(&UnitQuaternion::from_scaled_axis(
+            Vector3::new(1.0, 1.0, 0.0).normalize() * core::f64::consts::PI
+        )) < 1e-15
+    );
+    for tiny in ["[0.0,0.0,0.0,3e-161]", "[0.0,0.0,0.0,1e-200]", "[0.0,0.0,0.0,5e-324]"] {
+        assert_eq!(read(tiny).unwrap().orientation, UnitQuaternion::identity(), "{tiny}");
+    }
     assert!(read("[0.0,0.0,1.0]").is_err());
 
     let extra = r#"{"orientation":[0.0,0.0,0.0,1.0],"angular_velocity":[0.0,0.0,0.0],"angular_acceleration":[0.0,0.0,0.0],"angular_jerk":[0.0,0.0,0.0]}"#;
