@@ -88,19 +88,32 @@ the three crates are meant to feel like one stack.
     others move proportionally slower. Independent per-axis profiles that share only their start
     and end times were not built: they bend the path off the straight line.
 19. **References and the sampler (#35).** `Reference` is a setpoint as a function of time
-    (`duration`, `sample(t)`), held at the boundary outside $[0, T]$. `Sampler<R: Reference>` is
+    (`duration`, `sample(t)`). Outside $[0, T)$ it holds still: the start configuration at rest
+    before $t = 0$, the end configuration at rest from $T$ on. So a reference that ends in motion
+    stops at $T$ instead of commanding a velocity at a fixed position, while one that starts in
+    motion (a replan from the current state) keeps its velocity at $t = 0$. `Sampler<R: Reference>` is
     the one `Guidance` law that plays any reference back. It is open loop (`State = ()`). The
     first update after `new` or `reset` returns $r(0)$, because there is no previous update to
     measure $\Delta t$ from; each later update advances the clock by $\Delta t_k$, the time
     since the previous update as the trait defines it, and returns $r(t_k)$. A loop that ticks
     at $0, \Delta t, 2\Delta t, \dots$ therefore gets the reference at those times. The clock
-    stops at $T$, so it never overflows and the final setpoint is held.
+    stops at $T$, so it never overflows and the end is held at rest.
 20. **Wire format (#23).** An opt-in `serde` feature derives `Serialize` and `Deserialize` for
     `Waypoint`, `Trajectory`, `TrajectoryPoint` and `Setpoint`, through nalgebra's
     `serde-serialize-no-std`, so it needs no `std`. Deserializing a validated type goes through
     its constructor, so the invariants hold for data read off a link, and an unknown field is an
     error rather than ignored, so a misspelled optional field can't take its default. MAVLink
     mission items are a `vehicle` question for v0.3. Decided by James, 2026-12-12.
+21. **Via points (#37).** `ViaPoints` wraps a `Trajectory` and samples it between points with
+    piecewise Hermite polynomials, chosen by `Interpolation`: cubic matches each point's
+    position and velocity ($C^1$, stored accelerations ignored), quintic matches acceleration
+    too ($C^2$). The caller supplies every point's velocity (and acceleration); choosing them,
+    for example by a natural spline or a heuristic, is a planner question, not one for the core.
+    Reference time is measured from the first point, so absolute timestamps work, and each
+    point's own time returns that point exactly. Construction checks every interval's
+    coefficient bounds, so an interval too short for its change fails once, at `new`, rather
+    than at some later sample. Lookup is a binary search over the points, $O(\log n)$ per
+    sample with nothing cached, so `sample` stays `&self`.
 
 ## Public dependencies (#28)
 

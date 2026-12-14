@@ -12,7 +12,8 @@
 //!
 //! - [`guidance`]: the [`Guidance`] trait and the configuration-space [`Setpoint`]
 //! - [`waypoint`]: [`Waypoint`], a configuration to reach
-//! - [`trajectory`]: [`Trajectory`], a fixed-capacity, time-parameterized sequence of setpoints
+//! - [`trajectory`]: [`Trajectory`], a fixed-capacity, time-parameterized sequence of setpoints,
+//!   and [`ViaPoints`], which samples one between its points
 //! - [`time_scaling`]: rest-to-rest time scalings $s(t)$ (minimum jerk, trapezoidal)
 //! - [`segment`]: [`LinearSegment`], a straight-line move along a time scaling, with per-axis
 //!   limits
@@ -104,8 +105,8 @@ pub use guidance::{Guidance, Setpoint};
 pub use reference::{Reference, Sampler};
 /// Re-export of the straight-line segment.
 pub use segment::LinearSegment;
-/// Re-export of the trajectory container and its samples.
-pub use trajectory::{Trajectory, TrajectoryPoint};
+/// Re-export of the trajectory container, its samples, and its via-point sampling.
+pub use trajectory::{Interpolation, Trajectory, TrajectoryPoint, ViaPoints};
 /// Re-export of the waypoint and its builder.
 pub use waypoint::{Waypoint, WaypointBuilder};
 
