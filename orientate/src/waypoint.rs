@@ -235,6 +235,16 @@ impl<T: RealField + Copy, const N: usize> Waypoint<T, N> {
         let offset = configuration - self.configuration;
         Ok(offset.unscale(self.acceptance_radius).norm() <= T::one())
     }
+
+    /// The filler for unused storage slots: the origin with a unit radius, never exposed.
+    pub(crate) fn placeholder() -> Self {
+        Self {
+            configuration: SVector::zeros(),
+            acceptance_radius: T::one(),
+            speed: None,
+            hold_time: T::zero(),
+        }
+    }
 }
 
 /// Builds a [`Waypoint`] with optional speed and hold time.

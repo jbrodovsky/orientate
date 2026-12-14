@@ -6,8 +6,8 @@ that don't care what the state is.
 > **Status:** v0.1.0, tagged on GitHub but not yet on crates.io. The contracts (`Guidance`,
 > `Setpoint`, `Waypoint`, `Trajectory`) are in place and the core builds for desktop and
 > bare-metal targets. v0.2 trajectory generation is under way: straight-line and orientation
-> (slerp) segments with per-axis limits, cubic and quintic via points, and the sampler that plays
-> them back. See the
+> (slerp) segments with per-axis limits, cubic and quintic via points, the sampler that plays
+> them back, and waypoint sequencing. See the
 > [roadmap](#roadmap).
 
 ## Thesis
@@ -120,7 +120,7 @@ docs/            user guide (MkDocs); docs/design.md records design decisions
 | Flag      | Default | Enables                                                  |
 | --------- | ------- | -------------------------------------------------------- |
 | `std`     | on      | `std` support and the platform's float math              |
-| `serde`   | off     | `Serialize` and `Deserialize` for `Waypoint`, `Trajectory`, `TrajectoryPoint`, `Setpoint` and `OrientationSetpoint`, without `std` |
+| `serde`   | off     | `Serialize` and `Deserialize` for `Waypoint`, `Trajectory`, `TrajectoryPoint`, `Setpoint`, `OrientationSetpoint`, `Mission` and `SwitchingRule`, without `std` |
 
 Without `std`, float math comes from `libm`, always on. There is deliberately no `alloc` feature.
 With `serde`, validated types are checked as they are read, exactly as their constructors check

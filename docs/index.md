@@ -10,7 +10,8 @@ a controller to track. The core is `no_std`, never allocates and never panics.
 !!! warning "Status: v0.1.0"
     Tagged on GitHub, not yet on crates.io. The contracts (`Guidance`, `Setpoint`, `Waypoint`,
     `Trajectory`) are in place; v0.2 trajectory generation (straight-line and orientation segments
-    with per-axis limits, cubic and quintic via points, and a sampler) is under way.
+    with per-axis limits, cubic and quintic via points, a sampler, and waypoint sequencing) is
+    under way.
 
 ## An example law
 

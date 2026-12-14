@@ -6,9 +6,9 @@
 //! angles, or any other vector of coordinates. It is `no_std`, never allocates and never
 //! panics, so the same code runs in a simulation and on a microcontroller.
 //!
-//! **Status:** pre-release. The contracts are in place, with the first configuration-space law: a
-//! [`Sampler`] playing back a [`LinearSegment`]. More laws arrive as laid out in the README
-//! roadmap.
+//! **Status:** pre-release. The contracts are in place, with the first configuration-space laws:
+//! a [`Sampler`] playing back a [`LinearSegment`], and a [`Sequencer`] walking a [`Mission`].
+//! More laws arrive as laid out in the README roadmap.
 //!
 //! - [`guidance`]: the [`Guidance`] trait, the configuration-space [`Setpoint`] and the
 //!   [`OrientationSetpoint`]
@@ -20,7 +20,8 @@
 //!   limits, and [`SlerpSegment`], its counterpart for orientation
 //! - [`reference`](mod@reference): the [`Reference`] trait, a setpoint as a function of time, and [`Sampler`],
 //!   the guidance law that plays one back
-//! - [`mission`]: waypoint sequencing (v0.2, planned)
+//! - [`mission`]: [`Mission`], a fixed-capacity list of waypoints, and [`Sequencer`], the law
+//!   that walks it leg by leg
 //! - [`vehicle`]: vehicle path following and homing (v0.3 and v0.4, planned)
 //! - [`error`]: [`GuidanceError`], returned by every fallible call
 //!
@@ -32,12 +33,12 @@
 //! - `std` (default): the platform's float math. Without it the crate is `no_std` and uses
 //!   `libm`.
 //! - `serde`: `Serialize` and `Deserialize` for [`Waypoint`], [`Trajectory`],
-//!   [`TrajectoryPoint`], [`Setpoint`] and [`OrientationSetpoint`], with or without `std`. A
-//!   waypoint or trajectory is checked as it is read, exactly as its constructor checks it, and an
-//!   orientation is normalized, so data off a link can't break an invariant. An unknown field is
-//!   an error, so a misspelled optional field can't
-//!   silently take its default. With `serde_json`, turn on its `float_roundtrip` feature to read
-//!   floats back bit for bit.
+//!   [`TrajectoryPoint`], [`Setpoint`], [`OrientationSetpoint`], [`Mission`] and
+//!   [`SwitchingRule`], with or without `std`. A waypoint, trajectory or mission is checked as it
+//!   is read, exactly as its constructor checks it, and an orientation is normalized, so data off
+//!   a link can't break an invariant. An unknown field is an error, so a misspelled optional field
+//!   can't silently take its default. With `serde_json`, turn on its `float_roundtrip` feature to
+//!   read floats back bit for bit.
 //!
 //! # Examples
 //!
@@ -103,6 +104,8 @@ mod validate;
 pub use error::GuidanceError;
 /// Re-export of the guidance trait and the setpoints.
 pub use guidance::{Guidance, OrientationSetpoint, Setpoint};
+/// Re-export of the mission, its sequencer, the sequencer's progress and its switching rule.
+pub use mission::{Mission, Progress, Sequencer, SwitchingRule};
 /// Re-export of the time-indexed reference trait and the law that samples it.
 pub use reference::{Reference, Sampler};
 /// Re-export of the segments: straight lines and rotations.
