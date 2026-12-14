@@ -5,8 +5,9 @@ that don't care what the state is.
 
 > **Status:** v0.1.0, tagged on GitHub but not yet on crates.io. The contracts (`Guidance`,
 > `Setpoint`, `Waypoint`, `Trajectory`) are in place and the core builds for desktop and
-> bare-metal targets. v0.2 trajectory generation is under way: straight-line segments with
-> per-axis limits and the sampler that plays them back, verified on a 2-link arm sim. See the
+> bare-metal targets. v0.2 trajectory generation is under way: straight-line and orientation
+> (slerp) segments with per-axis limits, cubic and quintic via points, the sampler that plays
+> them back, and waypoint sequencing, verified on a 2-link arm sim. See the
 > [roadmap](#roadmap).
 
 ## Thesis
@@ -122,9 +123,12 @@ To see a joint-space move on the planar arm, with its tracking error and joint-l
 | Flag      | Default | Enables                                                  |
 | --------- | ------- | -------------------------------------------------------- |
 | `std`     | on      | `std` support and the platform's float math              |
-| `serde`   | off     | serialization of waypoints and trajectories (planned)    |
+| `serde`   | off     | `Serialize` and `Deserialize` for `Waypoint`, `Trajectory`, `TrajectoryPoint`, `Setpoint`, `OrientationSetpoint`, `Mission` and `SwitchingRule`, without `std` |
 
 Without `std`, float math comes from `libm`, always on. There is deliberately no `alloc` feature.
+With `serde`, validated types are checked as they are read, exactly as their constructors check
+them, an orientation is normalized, and a `Trajectory` reads into its fixed capacity without
+allocating.
 
 **Dependencies:** [`nalgebra`](https://nalgebra.org) is the one runtime dependency and is part of
 the public API. orientate stays 0.x until nalgebra reaches 1.0 (docs/design.md, "Public

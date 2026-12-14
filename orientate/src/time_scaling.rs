@@ -160,7 +160,7 @@ pub trait TimeScaling {
 }
 
 /// Converts an `f64` constant to the scalar type.
-fn constant<T: RealField + Copy>(value: f64) -> T {
+pub(crate) fn constant<T: RealField + Copy>(value: f64) -> T {
     nalgebra::convert(value)
 }
 

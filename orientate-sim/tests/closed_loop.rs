@@ -1,14 +1,22 @@
-//! Closed-loop checks of the configuration-space laws on the double-integrator plant.
+//! Closed-loop checks of the core laws on the double-integrator plants.
 //!
-//! A `Sampler` plays a `LinearSegment` back to a PD tracker with feedforward. With exact
-//! feedforward and zero initial error the plant follows the reference to integration accuracy,
-//! on any number of axes, and a segment built within per-axis limits keeps its feedforward
-//! within them.
+//! A `Sampler` plays a `LinearSegment` or `ViaPoints` back to a PD tracker with feedforward, and
+//! a `SlerpSegment` to an attitude tracker on $SO(3)$. With exact feedforward and zero initial
+//! error each plant follows its reference to integration accuracy, on any number of axes, and a
+//! segment built within per-axis limits keeps its feedforward within them. A `Sequencer` walks a
+//! mission on top, one segment per leg.
 
-use nalgebra::SVector;
-use orientate::{Guidance, GuidanceError, LinearSegment, Sampler, Setpoint};
+use nalgebra::{SVector, UnitQuaternion, Vector3};
+use orientate::time_scaling::{TimeScaling, Trapezoidal};
+use orientate::{
+    Guidance, GuidanceError, Interpolation, LinearSegment, Mission, OrientationSetpoint, Progress, Reference, Sampler,
+    Sequencer, Setpoint, SlerpSegment, SwitchingRule, Trajectory, TrajectoryPoint, ViaPoints, Waypoint,
+};
 use orientate_sim::metrics::TrackingMetrics;
-use orientate_sim::plant::DoubleIntegrator;
+use orientate_sim::plant::{AttitudeDoubleIntegrator, DoubleIntegrator};
+
+/// A leg of a mission as the tracker follows it: the waypoint index and the segment's playback.
+type Leg = (usize, Sampler<LinearSegment<f64, 6, Trapezoidal<f64>>>);
 
 /// The outcome of one closed-loop run.
 #[derive(Debug)]
@@ -130,4 +138,191 @@ fn saturated_plant_lags_but_stays_finite() {
     );
     assert!(plant.position().iter().all(|component| component.is_finite()));
     assert!((goal - plant.position()).norm() < 1e-2);
+}
+
+#[test]
+fn arm_joints_walk_a_mission_leg_by_leg_with_holds() {
+    // The sequencer reads the plant; each new leg becomes a trapezoidal segment from the leg's
+    // start to its waypoint, which a sampler plays to the PD tracker. During a hold the finished
+    // segment keeps commanding the waypoint. Each leg starts from rest, but the reference is
+    // still moving at sqrt(2 a R) when the plant enters the radius, so the radius is near joint
+    // resolution: at 1 mrad that velocity step alone makes an 8 mrad tracking error.
+    let max_velocity = SVector::<f64, 6>::repeat(1.5);
+    let max_acceleration = SVector::<f64, 6>::repeat(3.0);
+    let radius = 1e-5;
+    let waypoints = [
+        Waypoint::builder(SVector::from([0.0, -0.5, 1.2, 0.0, 0.8, 0.0]), radius)
+            .hold_time(0.5)
+            .build()
+            .unwrap(),
+        Waypoint::new(SVector::from([0.6, -0.2, 0.9, 0.3, 0.4, -0.5]), radius).unwrap(),
+        Waypoint::builder(SVector::from([-0.4, 0.3, 0.5, -0.2, 1.0, 0.5]), radius)
+            .hold_time(0.25)
+            .build()
+            .unwrap(),
+    ];
+    let mission = Mission::<f64, 6, 8>::from_waypoints(&waypoints).unwrap();
+    let mut sequencer = Sequencer::new(mission, SwitchingRule::AcceptanceRadius).unwrap();
+    let home = SVector::<f64, 6>::zeros();
+    assert_rejects_bad_time_steps(&mut sequencer, &home);
+    let mut plant = DoubleIntegrator::new(home).unwrap();
+    let (time_step, position_gain, velocity_gain) = (0.001, 25.0, 10.0);
+
+    let mut leg: Option<Leg> = None;
+    let mut planned_time = 0.0;
+    let mut holding_steps = [0_u32; 3];
+    let mut metrics = TrackingMetrics::new();
+    let (mut peak_velocity, mut peak_acceleration) = (SVector::<f64, 6>::zeros(), SVector::<f64, 6>::zeros());
+    let mut steps = 0_u32;
+    let mut completed_at = None;
+    loop {
+        let progress = sequencer.update(plant.position(), time_step).unwrap();
+        match progress {
+            Progress::Moving { index, start, waypoint } if leg.as_ref().is_none_or(|(active, _)| *active != index) => {
+                // Legs start in order, each from the waypoint before it.
+                assert_eq!(index, leg.as_ref().map_or(0, |(active, _)| active + 1));
+                let segment =
+                    LinearSegment::trapezoidal(start, *waypoint.configuration(), max_velocity, max_acceleration)
+                        .unwrap();
+                planned_time += segment.duration();
+                leg = Some((index, Sampler::new(segment)));
+            }
+            Progress::Holding { index, .. } => holding_steps[index] += 1,
+            Progress::Complete { waypoint } => {
+                assert_eq!(waypoint, waypoints[2]);
+                completed_at.get_or_insert(steps);
+            }
+            Progress::Moving { .. } => {}
+            Progress::Aborted { .. } => panic!("never aborted"),
+        }
+        // Two seconds past completion, the plant has settled on the last waypoint.
+        if completed_at.is_some_and(|completed| steps >= completed + 2000) {
+            break;
+        }
+        let (_, sampler) = leg.as_mut().unwrap();
+        let setpoint = sampler.update(&(), time_step).unwrap();
+        assert!(setpoint.is_finite());
+        metrics.record(&setpoint.position, plant.position()).unwrap();
+        peak_velocity = peak_velocity.zip_map(&setpoint.velocity, |peak, value| peak.max(value.abs()));
+        peak_acceleration = peak_acceleration.zip_map(&setpoint.acceleration, |peak, value| peak.max(value.abs()));
+        let acceleration = setpoint.acceleration
+            + (setpoint.position - plant.position()) * position_gain
+            + (setpoint.velocity - plant.velocity()) * velocity_gain;
+        plant.step(&acceleration, time_step).unwrap();
+        steps += 1;
+        assert!(steps < 20_000, "the mission never completed: {progress:?}");
+    }
+
+    let elapsed = f64::from(completed_at.unwrap()) * time_step;
+    let hold_time: f64 = waypoints.iter().map(Waypoint::hold_time).sum();
+    let summary = format!("{metrics:?}, {elapsed} s against {planned_time} s planned, holds {holding_steps:?}");
+    assert_eq!(leg.map(|(index, _)| index), Some(2), "{summary}");
+    // A hold counts time, not position: the plant can touch the radius on a small overshoot
+    // and still be settling when the mission completes, so check where it ends up.
+    assert!(
+        (waypoints[2].configuration() - plant.position()).norm() < 1e-6,
+        "{summary}"
+    );
+    // Each hold lasts its hold time, to within a step.
+    for (waypoint, held) in waypoints.iter().zip(holding_steps) {
+        assert!(
+            (f64::from(held) * time_step - waypoint.hold_time()).abs() <= time_step,
+            "{summary}"
+        );
+    }
+    // The mission takes the planned motion and the holds, plus the time the plant takes to
+    // settle into the radius after each segment ends: about 50 ms per waypoint at these gains.
+    let settling = elapsed - (planned_time + hold_time);
+    assert!((0.0..0.2).contains(&settling), "{summary}");
+    // The trapezoid's acceleration steps, followed a step late by the plant, set the error.
+    assert!(metrics.max_error().unwrap() < 1e-3, "{summary}");
+    assert!(peak_velocity <= max_velocity * (1.0 + 1e-12), "{summary}");
+    assert!(peak_acceleration <= max_acceleration * (1.0 + 1e-12), "{summary}");
+}
+
+/// Plays a rotation back to an attitude PD tracker with feedforward and returns the tracking
+/// metrics (on the attitude error angle) and the largest $|\omega_{d,j}|$ commanded per axis.
+///
+/// With $q_e = q^{-1} \otimes q_d$ the rotation from the body to the reference, the tracker
+/// carries the reference rates into the body frame and commands
+///
+/// ```math
+/// u = q_e \, \dot{\omega}_d + k_p \operatorname{Log}(q_e) + k_d \left( q_e \, \omega_d - \omega \right)
+/// ```
+fn track_attitude<S: TimeScaling<Scalar = f64> + core::fmt::Debug>(
+    segment: SlerpSegment<f64, S>,
+    plant: &mut AttitudeDoubleIntegrator<f64>,
+    time_step: f64,
+    steps: u32,
+) -> Result<(TrackingMetrics<f64>, Vector3<f64>), GuidanceError> {
+    let mut law = Sampler::new(segment);
+    assert_rejects_bad_time_steps(&mut law, &());
+    let (attitude_gain, rate_gain) = (25.0, 10.0);
+    let mut metrics = TrackingMetrics::new();
+    let mut peak_rate = Vector3::zeros();
+    for _ in 0..steps {
+        let setpoint: OrientationSetpoint<f64> = law.update(&(), time_step)?;
+        if !setpoint.is_finite() {
+            return Err(GuidanceError::NonFinite);
+        }
+        peak_rate = peak_rate.sup(&setpoint.angular_velocity.abs());
+        let error = plant.orientation().inverse() * setpoint.orientation;
+        let attitude_error = error.scaled_axis();
+        metrics.record(&attitude_error, &Vector3::zeros())?;
+        let rate_error = error * setpoint.angular_velocity - plant.angular_velocity();
+        let command = error * setpoint.angular_acceleration + attitude_error * attitude_gain + rate_error * rate_gain;
+        plant.step(&command, time_step)?;
+    }
+    if !law.is_complete() {
+        return Err(GuidanceError::InvalidParameter);
+    }
+    Ok((metrics, peak_rate))
+}
+
+#[test]
+fn attitude_tracks_slerp_within_body_rate_limits() {
+    let start = UnitQuaternion::from_euler_angles(0.2, -0.1, 0.5);
+    let goal = UnitQuaternion::from_euler_angles(-1.0, 0.6, 2.5);
+    let (max_rate, max_angular_acceleration) = (Vector3::new(1.0, 1.0, 0.5), Vector3::repeat(2.0));
+
+    let trapezoidal = SlerpSegment::trapezoidal(start, goal, max_rate, max_angular_acceleration).unwrap();
+    let mut plant = AttitudeDoubleIntegrator::new(start).unwrap();
+    let (metrics, peak_rate) = track_attitude(trapezoidal, &mut plant, 0.001, 8000).unwrap();
+    // As in configuration space, the error is the plant's zero-order hold on the feedforward.
+    assert!(metrics.max_error().unwrap() < 5e-4, "{metrics:?}");
+    assert!(plant.orientation().angle_to(&goal) < 1e-6);
+    assert!((peak_rate.component_div(&max_rate)).max() <= 1.0 + 1e-12, "{peak_rate}");
+
+    let minimum_jerk = SlerpSegment::minimum_jerk(start, goal, 3.0).unwrap();
+    let mut plant = AttitudeDoubleIntegrator::new(start).unwrap();
+    let (metrics, _) = track_attitude(minimum_jerk, &mut plant, 0.001, 5000).unwrap();
+    assert!(metrics.max_error().unwrap() < 5e-4, "{metrics:?}");
+    assert!(plant.orientation().angle_to(&goal) < 1e-6);
+}
+
+#[test]
+fn arm_joints_track_via_points_through_motion() {
+    // Four joint-space via points, the middle two passed through in motion.
+    let point = |time: f64, position: [f64; 3], velocity: [f64; 3]| {
+        TrajectoryPoint::new(
+            time,
+            Setpoint::new(SVector::from(position), SVector::from(velocity), SVector::zeros()),
+        )
+    };
+    let points = [
+        point(0.0, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+        point(1.0, [0.5, -0.3, 0.8], [0.6, -0.2, 0.4]),
+        point(2.5, [1.2, 0.1, 1.0], [0.3, 0.4, -0.1]),
+        point(3.5, [1.0, 0.5, 0.9], [0.0, 0.0, 0.0]),
+    ];
+    let trajectory = Trajectory::<f64, 3, 16>::from_points(&points).unwrap();
+    for interpolation in [Interpolation::Quintic, Interpolation::Cubic] {
+        let mut law = Sampler::new(ViaPoints::new(trajectory, interpolation).unwrap());
+        let mut plant = DoubleIntegrator::new(SVector::zeros()).unwrap();
+        let run = run(&mut law, |_| (), &mut plant, 0.001, 5000).unwrap();
+        // As for minimum jerk, the error is the plant's zero-order hold on the feedforward.
+        assert!(run.metrics.max_error().unwrap() < 5e-4, "{interpolation:?}: {run:?}");
+        assert!((SVector::<f64, 3>::from([1.0, 0.5, 0.9]) - plant.position()).norm() < 1e-4);
+        assert!(law.is_complete());
+    }
 }
