@@ -39,6 +39,10 @@ minor version bump (0.x) may contain breaking changes.
   walks it leg by leg. A waypoint is reached inside its acceptance radius, or past the plane
   through it normal to the leg (`SwitchingRule`), then held for its hold time. The sequencer's
   setpoint is its explicit `Progress`: moving, holding, complete or aborted (#6).
+- `orientate-sim` (unpublished): `arm::TwoLinkArm`, a kinematic planar 2-link arm with forward
+  kinematics, and `metrics::AxisLimits` with `LimitMetrics`, which count the samples of a
+  reference or a plant that break per-joint limits, and by how far. The `two_link_arm` example
+  and closed-loop tests drive the arm with joint-space trajectories (#39).
 
 ### Changed
 

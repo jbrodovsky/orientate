@@ -5,10 +5,11 @@
 //!
 //! - [`plant`]: an $N$-axis double integrator, the baseline plant for configuration-space laws,
 //!   and its rotational counterpart on $SO(3)$ for orientation laws
-//! - [`metrics`]: tracking-error metrics
+//! - [`arm`]: a planar 2-link arm, a joint-space plant with forward kinematics
+//! - [`metrics`]: tracking-error and limit-violation metrics
 //!
-//! Vehicle models (unicycle, fixed-wing, surface vessel), wind and current, target motion and a
-//! 2-link arm arrive with the milestones that need them.
+//! Vehicle models (unicycle, fixed-wing, surface vessel), wind and current, and target motion
+//! arrive with the milestones that need them.
 //!
 //! # Examples
 //!
@@ -34,6 +35,7 @@
 //! # Ok::<(), GuidanceError>(())
 //! ```
 
+pub mod arm;
 pub mod metrics;
 pub mod plant;
 
