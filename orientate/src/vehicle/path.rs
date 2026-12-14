@@ -1087,7 +1087,8 @@ impl<T: RealField + Copy> IntegralLineOfSight<T> {
     /// # Arguments
     ///
     /// * `lookahead` - The lookahead distance $\Delta > 0$, in the units of the position.
-    /// * `integral_gain` - The integral gain $\sigma > 0$, dimensionless.
+    /// * `integral_gain` - The integral gain $\sigma > 0$, a speed (m/s, or the caller's distance
+    ///   per second): the integral $e_i$ counts in seconds, so $\sigma e_i$ is a distance.
     ///
     /// # Returns
     ///
@@ -1137,7 +1138,7 @@ impl<T: RealField + Copy> IntegralLineOfSight<T> {
     ///
     /// # Returns
     ///
-    /// The gain $\sigma$.
+    /// The gain $\sigma$, a speed.
     ///
     /// # Examples
     ///
@@ -1156,7 +1157,7 @@ impl<T: RealField + Copy> IntegralLineOfSight<T> {
     ///
     /// # Returns
     ///
-    /// The integral state $e_i$: zero after [`IntegralLineOfSight::new`] and
+    /// The integral state $e_i$, in seconds: zero after [`IntegralLineOfSight::new`] and
     /// [`Guidance::reset`].
     ///
     /// # Examples
@@ -1216,14 +1217,22 @@ impl<T: RealField + Copy> Guidance for IntegralLineOfSight<T> {
 ///
 /// ```math
 /// \chi_d = \chi, \qquad
-/// \dot{\chi}_d = \frac{2 \, U \sin\eta}{\lVert g - p \rVert}
+/// \dot{\chi}_d = \frac{2 \, U \sin\eta}{\min(\lVert g - p \rVert, L)}
 /// ```
 ///
-/// where $\eta$ is the angle from the ground velocity to the line of sight $g - p$. A course
+/// where $\eta$ is the angle from the ground velocity to the line of sight $g - p$. The goal
+/// point is at most $L$ away unless the path itself is farther, $|e| > L$; then the law steers
+/// for the point $L$ away toward it, as implementations of the $L_1$ law do, so the turn back
+/// toward a distant path doesn't weaken with the distance. A course
 /// controller then turns at exactly $\dot{\chi}_d$, and a lateral-acceleration autopilot
 /// commands $a = U \dot{\chi}_d = 2 U^2 \sin\eta / \lVert g - p \rVert$: both fly the arc, with
-/// no course error to correct. On an orbit the arc is the orbit itself, at $U / \rho$. A
-/// vehicle that is not moving has no arc, so it is pointed at the goal point with no rate. On a
+/// no course error to correct. On an orbit the arc is the orbit itself, at $U / \rho$. A goal
+/// point behind the vehicle, $|\eta| > \pi / 2$, would give a wide arc, and none at all
+/// directly behind, where $\sin\eta = 0$, so there $\eta$ is clamped to $\pm \pi / 2$, as
+/// implementations of the $L_1$ law do: the vehicle turns back at $2 U / \lVert g - p \rVert$,
+/// and from directly behind it turns toward the path's direction of travel $\hat{t}$ (positively
+/// if that is ambiguous too). A vehicle that is not moving has no arc, so it is pointed at the
+/// goal point with no rate. On a
 /// line the goal point lies at $\chi_p - \arcsin(e / L)$ from the vehicle, a right angle at
 /// $|e| = L$, so choose $L$ above the expected offsets. Stateless: `time_step` is checked, not
 /// used.
@@ -1387,7 +1396,31 @@ impl<T: RealField + Copy> Guidance for PurePursuit<T> {
         };
         let velocity = state.vehicle().velocity;
         let speed_times_sine = velocity.x * direction.y - velocity.y * direction.x;
-        let course_rate = (speed_times_sine + speed_times_sine) / scaled_distance / scale;
+        let speed_times_sine = if velocity.dot(&direction) >= T::zero() {
+            speed_times_sine
+        } else {
+            // Behind the vehicle: eta clamped to plus or minus pi / 2.
+            let side = if speed_times_sine == T::zero() {
+                let tangent = state.path_point().tangent();
+                let toward_tangent = velocity.x * tangent.y - velocity.y * tangent.x;
+                if toward_tangent < T::zero() {
+                    -T::one()
+                } else {
+                    T::one()
+                }
+            } else if speed_times_sine > T::zero() {
+                T::one()
+            } else {
+                -T::one()
+            };
+            side * velocity.norm()
+        };
+        // min(|g - p|, L), compared without forming |g - p|, which could overflow.
+        let course_rate = if scaled_distance > self.lookahead / scale {
+            (speed_times_sine + speed_times_sine) / self.lookahead
+        } else {
+            (speed_times_sine + speed_times_sine) / scaled_distance / scale
+        };
         checked_setpoint(course, course_rate)
     }
 
@@ -2235,6 +2268,26 @@ mod tests {
             tiny.update(&state([1e20, 0.0], [1.0, 0.0], &far_line), 0.1),
             Ok(CourseSetpoint::new(0.0, 0.0))
         );
+        // A goal point behind the vehicle: turn back at 2 U / d toward it, never fly on.
+        let away = law
+            .update(&state([0.0, 10.0], [-5.0, 1.0], &first_axis()), 0.1)
+            .unwrap();
+        let distance = (Vector2::new(10.0_f64 * 3.0_f64.sqrt(), 0.0) - Vector2::new(0.0, 10.0)).norm();
+        assert!(close(away.course_rate, 2.0 * 26.0_f64.sqrt() / distance));
+        // Directly behind, at the far side of an orbit: turn toward the path's direction.
+        let negative_orbit = Orbit::new(Vector2::new(100.0, -50.0), 100.0, Turn::Negative).unwrap();
+        let mut short = PurePursuit::new(60.0).unwrap();
+        let behind = short
+            .update(&state([500.0, -50.0], [5.0, 0.0], &negative_orbit), 0.1)
+            .unwrap();
+        // The path is 300 m off, beyond the 60 m lookahead: turn as for a point 60 m away.
+        assert!(close(behind.course_rate, -2.0 * 5.0 / 60.0));
+        // Directly behind and moving against the path's direction too: turn positively.
+        let westward = Line::new(Vector2::new(1.0, -50.0), Vector2::new(0.0, -50.0)).unwrap();
+        let reversed = short
+            .update(&state([500.0, -50.0], [5.0, 0.0], &westward), 0.1)
+            .unwrap();
+        assert!(close(reversed.course_rate, 2.0 * 5.0 / 60.0));
         // Negative curvature bends the goal point the other way.
         let negative = Orbit::new(Vector2::zeros(), 10.0, Turn::Negative).unwrap();
         let goal = quarter.goal_point(&state([10.0, 0.0], [0.0, 0.0], &negative)).unwrap();
