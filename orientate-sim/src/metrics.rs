@@ -460,8 +460,9 @@ impl<T: RealField + Copy, const N: usize> LimitMetrics<T, N> {
     ///
     /// # Errors
     ///
-    /// [`GuidanceError::NonFinite`] if `sample` contains a NaN or $\pm\infty$, or if an excess
-    /// overflows; the metrics are unchanged.
+    /// [`GuidanceError::NonFinite`] if `sample` contains a NaN or $\pm\infty$; the metrics are
+    /// unchanged. A finite sample so far outside its range that the excess overflows is still
+    /// counted as a violation, with an excess of $+\infty$.
     ///
     /// # Examples
     ///
@@ -491,10 +492,9 @@ impl<T: RealField + Copy, const N: usize> LimitMetrics<T, N> {
             });
         let velocity_excess = magnitude_excess(&sample.velocity, &self.limits.max_velocity);
         let acceleration_excess = magnitude_excess(&sample.acceleration, &self.limits.max_acceleration);
+        // Every input is finite, so an excess can't be NaN; one that overflows is $+\infty$, the
+        // worst breach there is, and is recorded as such.
         let excesses = [position_excess, velocity_excess, acceleration_excess];
-        if !excesses.iter().all(ComplexField::is_finite) {
-            return Err(GuidanceError::NonFinite);
-        }
         self.samples = self.samples.saturating_add(1);
         if excesses.iter().any(|excess| *excess > T::zero()) {
             self.violations = self.violations.saturating_add(1);
@@ -715,7 +715,7 @@ mod tests {
     }
 
     #[test]
-    fn non_finite_samples_and_overflowing_excesses_change_nothing() {
+    fn non_finite_samples_change_nothing_and_overflowing_excesses_count() {
         let limits = AxisLimits::new(
             Vector1::new(-3e38_f32),
             Vector1::new(3e38),
@@ -746,11 +746,9 @@ mod tests {
         )
         .unwrap();
         let mut metrics = LimitMetrics::new(lowest);
-        assert_eq!(
-            metrics.record(&Setpoint::hold(Vector1::new(-3e38))),
-            Err(GuidanceError::NonFinite)
-        );
-        assert_eq!(metrics.samples(), 0);
+        assert_eq!(metrics.record(&Setpoint::hold(Vector1::new(-3e38))), Ok(()));
+        assert_eq!((metrics.samples(), metrics.violations()), (1, 1));
+        assert_eq!(metrics.worst_position_excess(), f32::INFINITY);
     }
 
     #[test]

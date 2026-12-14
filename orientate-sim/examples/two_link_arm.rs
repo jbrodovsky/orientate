@@ -70,9 +70,15 @@ fn main() -> Result<(), GuidanceError> {
             *arm.joint_velocities(),
             acceleration,
         ))?;
-        // Distance from the chord: the part of the offset from the start across the chord.
+        // Distance from the chord: the part of the offset from the start across the chord, or the
+        // whole offset if both poses put the end effector at the same point.
         let offset = end_effector - start_point;
-        largest_stray = largest_stray.max((offset.x * chord.y - offset.y * chord.x).abs() / chord.norm());
+        let stray = if chord.norm() > 0.0 {
+            (offset.x * chord.y - offset.y * chord.x).abs() / chord.norm()
+        } else {
+            offset.norm()
+        };
+        largest_stray = largest_stray.max(stray);
 
         if step.is_multiple_of(250) {
             let joints = arm.joint_angles();
@@ -87,6 +93,12 @@ fn main() -> Result<(), GuidanceError> {
         }
         arm.step(&acceleration, time_step)?;
     }
+    // The state after the last step, which no command follows.
+    arm_limits.record(&Setpoint::new(
+        *arm.joint_angles(),
+        *arm.joint_velocities(),
+        Vector2::zeros(),
+    ))?;
 
     let final_error = (arm.end_effector()? - end_point).norm();
     println!();

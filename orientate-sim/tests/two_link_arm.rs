@@ -68,6 +68,10 @@ where
         run.arm_limits.record(&arm_state)?;
         arm.step(&acceleration, TIME_STEP)?;
     }
+    // The state after the last step, so a breach on the final step is counted too. No command
+    // follows it, so its acceleration is zero.
+    let final_state = Setpoint::new(*arm.joint_angles(), *arm.joint_velocities(), Vector2::zeros());
+    run.arm_limits.record(&final_state)?;
     Ok(run)
 }
 

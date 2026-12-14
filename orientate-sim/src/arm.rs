@@ -93,23 +93,22 @@ impl<T: RealField + Copy> TwoLinkArm<T> {
     /// assert!(TwoLinkArm::new(0.4, 0.3, Vector2::zeros()).is_ok());
     /// assert_eq!(TwoLinkArm::new(0.0, 0.3, Vector2::zeros()), Err(GuidanceError::InvalidParameter));
     /// assert_eq!(TwoLinkArm::new(0.4, 0.3, Vector2::new(f64::NAN, 0.0)), Err(GuidanceError::NonFinite));
+    /// assert_eq!(TwoLinkArm::new(0.0, f64::NAN, Vector2::zeros()), Err(GuidanceError::NonFinite));
     /// ```
     pub fn new(upper_arm_length: T, forearm_length: T, joint_angles: Vector2<T>) -> Result<Self, GuidanceError> {
-        for length in [upper_arm_length, forearm_length] {
-            if !length.is_finite() {
-                return Err(GuidanceError::NonFinite);
-            }
-            if length <= T::zero() {
-                return Err(GuidanceError::InvalidParameter);
-            }
+        // Every input is checked finite first, so a NaN is reported as such whatever else is wrong.
+        if !(upper_arm_length.is_finite() && forearm_length.is_finite()) {
+            return Err(GuidanceError::NonFinite);
         }
-        if !(upper_arm_length + forearm_length).is_finite() {
+        let joints = DoubleIntegrator::new(joint_angles)?;
+        let lengths_positive = upper_arm_length > T::zero() && forearm_length > T::zero();
+        if !(lengths_positive && (upper_arm_length + forearm_length).is_finite()) {
             return Err(GuidanceError::InvalidParameter);
         }
         Ok(Self {
             upper_arm_length,
             forearm_length,
-            joints: DoubleIntegrator::new(joint_angles)?,
+            joints,
         })
     }
 
@@ -123,7 +122,7 @@ impl<T: RealField + Copy> TwoLinkArm<T> {
     ///
     /// # Arguments
     ///
-    /// * `joint_acceleration` - The commanded joint acceleration $u_k$, in rad/s².
+    /// * `joint_acceleration` - The commanded joint acceleration $u_k$, in rad/s$^2$.
     /// * `time_step` - The step $\Delta t > 0$, in seconds.
     ///
     /// # Returns
