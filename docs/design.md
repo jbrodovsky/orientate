@@ -33,10 +33,8 @@ the three crates are meant to feel like one stack.
     `SVector<T, N>`, and the caller states its meaning (NED position, ENU position, joint
     angles) in their own types and docs. A phantom space parameter on every core type was
     rejected: it adds a type parameter to every signature for a mistake that is rare inside one
-    application. The `vehicle` module (v0.3) adds typed local positions (`Ned`, `Enu`) so a
-    waypoint in one frame can't be followed in the other, with explicit conversions. Those types
-    are defined here as plain data, not imported from `estimate`, so our releases never wait on a
-    sibling's (#31).
+    application. Typed local positions (`Ned`, `Enu`) were planned for the `vehicle` module;
+    decision 24 dropped them, so vehicle positions are plain vectors too.
 11. **Math backend (#2).** `nalgebra` is the math backend and is part of the public API. The
     scalar is generic, `T: RealField + Copy`, so `f32` targets (Cortex-M4F) and `f64` desktops
     run the same code; the crate is tested with both. `Copy` keeps every core type `Copy` plain
@@ -103,7 +101,7 @@ the three crates are meant to feel like one stack.
     `serde-serialize-no-std`, so it needs no `std`. Deserializing a validated type goes through
     its constructor, so the invariants hold for data read off a link, and an unknown field is an
     error rather than ignored, so a misspelled optional field can't take its default. MAVLink
-    mission items are a `vehicle` question for v0.3. Decided by James, 2026-12-12.
+    mission items are out of scope (decision 24). Decided by James, 2026-12-12.
 21. **Via points (#37).** `ViaPoints` wraps a `Trajectory` and samples it between points with
     piecewise Hermite polynomials, chosen by `Interpolation`: cubic matches each point's
     position and velocity ($C^1$, stored accelerations ignored), quintic matches acceleration
@@ -148,6 +146,47 @@ the three crates are meant to feel like one stack.
     is a sequence of waypoints, read like a `Trajectory` (decision 20): each waypoint through
     its builder, then pushed, so an uploaded mission is checked and fits its capacity.
     `SwitchingRule` serializes too, as configuration that travels with a mission.
+24. **Vehicle laws on plain vectors (#7, #10 to #13).** Reverses the typed positions of
+    decision 10. A vehicle law reads a `VehicleState`, a position and a ground velocity as
+    `SVector<T, N>`, and the caller states the frame, as in the core. orientate stays a narrow,
+    state-agnostic backend that callers adapt to their own vehicle, so domain- and frame-specific
+    features are cut rather than added: no `Ned`/`Enu` types, no geodetic coordinates, no MAVLink
+    mission items, and no named vehicle models (#16 is closed; `orientate-sim` models a generic
+    unicycle with an additive drift velocity instead). In the plane, angles run from the first
+    axis toward the second, so the course is $\chi = \operatorname{atan2}(v_2, v_1)$: the compass
+    course in (north, east) and the mathematical angle in (east, north). `Turn::Positive` turns
+    the same way. A path is anything that projects a position onto itself (`Path::project`,
+    giving the closest point with the unit tangent and the signed curvature there). Laws read
+    only that local geometry, through a `PathState` that adds the cross-track error and its
+    rates, so a `Line`, an `Orbit` and a caller's own curve are followed by the same laws. Every
+    law returns a `CourseSetpoint`, a course to steer and a course rate to feed forward (a
+    lateral-acceleration autopilot commands $a = U \dot{\chi}_d$). The course rate limit is a
+    separate filter, `CourseRateLimiter`, so a law's own state (the ILOS integral) can be reset
+    when the path changes while the limiter still smooths the jump in course. Decided by James,
+    2026-12-14.
+25. **Loiter (#14).** A vehicle that can't stop holds by circling. A `Loiter` doesn't steer: a
+    path-following law follows its `Orbit`, and the loiter is a `Guidance` law like
+    `Sequencer`, reading the position and returning its `LoiterProgress` (time, turns, and
+    whether its `LoiterLimit` is reached, latched until reset). Turns are the bearing swept
+    about the center in the orbit's direction, net of any swept the other way, and counted only
+    outside half the radius: a mission reaches a loiter waypoint at the center, and the bearing
+    flips by up to half a turn as the vehicle crosses it on the way out, which must not count.
+    Both sums are compensated, so a long loiter in `f32` neither drifts nor stalls. In a
+    mission the waypoint's hold time is already a loiter for a time. For turns, the hold time
+    becomes a timeout and `Sequencer::end_hold` ends the hold once the loiter is complete; that
+    method is generic, for any hold that ends on something the sequencer can't see. Loiter
+    radius and direction stay with the caller rather than in `Waypoint`, which knows nothing of
+    vehicles (decision 9).
+26. **Vehicle simulation (#8, #15).** `orientate-sim` gains a kinematic unicycle: a constant
+    speed through the medium and a limited turn rate, integrated exactly for a turn rate and
+    drift held over the step. A `HeadingAutopilot` steers its heading, not its course over the
+    ground, onto the commanded course, so a crosswind or current makes it crab, as a vehicle
+    with a compass but no ground-track feedback does. That is the case ILOS exists for: the
+    closed-loop tests show LOS settling off a line by $\Delta w / \sqrt{U^2 - w^2}$ where ILOS
+    settles on it. Wind and current are a `Drift`, a velocity uniform in space and given as a
+    function of time: `ConstantDrift`, and `GustingDrift` with repeating $1 - \cos$ gusts,
+    deterministic so a test repeats. `CrossTrackMetrics` and `WaypointTimes` measure path
+    following and missions. There are no named vehicle models (decision 24).
 
 ## Public dependencies (#28)
 
@@ -168,8 +207,7 @@ opt-in feature. Keep this table current.
 
 ## Open
 
-- **Vehicle waypoints and MAVLink.** Whether the `vehicle` waypoint aligns with MAVLink mission
-  items (v0.3).
+Nothing is open.
 
 ## Constraints
 

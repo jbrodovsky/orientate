@@ -21,7 +21,7 @@
 //! reached it whatever the configuration does meanwhile, and starts the next leg. After the last
 //! waypoint it is complete. One update makes every switch its configuration and time step allow,
 //! so waypoints reached in the same update are passed in that update; a hold stops the cascade
-//! until its time is up.
+//! until its time is up, or until [`Sequencer::end_hold`] ends it early.
 //!
 //! The sequencer is a [`Guidance`] law whose setpoint is its [`Progress`]: moving along a leg,
 //! holding at a waypoint, complete, or aborted. The law below it acts on that: a
@@ -674,6 +674,59 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Sequencer<T, N, CAP>
         Ok(())
     }
 
+    /// Ends the current hold now, as if its hold time were up.
+    ///
+    /// For a hold that ends on something the sequencer can't see, such as a vehicle's
+    /// [`Loiter`](crate::vehicle::path::Loiter) finishing its turns: give the waypoint a hold
+    /// time long enough to serve as a timeout, and end the hold early once the condition is met.
+    /// The progress moves to the next leg, or to complete after the last waypoint, and the next
+    /// update makes every switch from there as usual. Outside a hold nothing changes.
+    ///
+    /// # Returns
+    ///
+    /// `true` if a hold was ended, `false` if the sequencer was not holding.
+    ///
+    /// # Examples
+    ///
+    /// Holding at a waypoint for two turns of a 50 m orbit, or ten minutes at most:
+    ///
+    /// ```
+    /// use nalgebra::Vector2;
+    /// use orientate::vehicle::Turn;
+    /// use orientate::vehicle::path::{Loiter, LoiterLimit, Orbit};
+    /// use orientate::{Guidance, GuidanceError, Mission, Progress, Sequencer, SwitchingRule, Waypoint};
+    ///
+    /// let center = Waypoint::builder(Vector2::new(0.0, 0.0), 5.0).hold_time(600.0).build()?;
+    /// let next = Waypoint::new(Vector2::new(500.0, 0.0), 5.0)?;
+    /// let mission = Mission::<f64, 2, 4>::from_waypoints(&[center, next])?;
+    /// let mut sequencer = Sequencer::new(mission, SwitchingRule::AcceptanceRadius)?;
+    /// let orbit = Orbit::new(*center.configuration(), 50.0, Turn::Positive)?;
+    /// let mut loiter = Loiter::new(orbit, LoiterLimit::Turns(2.0))?;
+    ///
+    /// assert!(matches!(sequencer.update(&Vector2::zeros(), 1.0)?, Progress::Holding { index: 0, .. }));
+    /// // Circling at 0.1 rad/s, as a path follower on the orbit would.
+    /// for second in 1..200_u8 {
+    ///     let bearing = 0.1 * f64::from(second);
+    ///     let position = Vector2::new(bearing.cos(), bearing.sin()) * 50.0;
+    ///     sequencer.update(&position, 1.0)?;
+    ///     if loiter.update(&position, 1.0)?.complete {
+    ///         assert!(sequencer.end_hold());
+    ///         break;
+    ///     }
+    /// }
+    /// assert!(matches!(sequencer.progress(), Some(Progress::Moving { index: 1, .. })));
+    /// assert!(!sequencer.end_hold());
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub fn end_hold(&mut self) -> bool {
+        let Some(Progress::Holding { index, waypoint, .. }) = self.progress else {
+            return false;
+        };
+        self.progress = Some(self.after(index, waypoint));
+        self.hold_timer_error = T::zero();
+        true
+    }
+
     /// Checks whether `configuration` has reached the waypoint at the end of the leg from `start`.
     ///
     /// ```math
@@ -993,6 +1046,44 @@ mod tests {
         sequencer.reset();
         assert_eq!(sequencer, square(SwitchingRule::AcceptanceRadius));
         assert_eq!(index(sequencer.update(&Vector2::zeros(), 0.1).unwrap()), Some(0));
+    }
+
+    #[test]
+    fn end_hold_moves_on_only_from_a_hold() {
+        let held =
+            |configuration: Vector2<f64>| Waypoint::builder(configuration, 1.0).hold_time(100.0).build().unwrap();
+        let mission =
+            Mission::<f64, 2, 4>::from_waypoints(&[held(Vector2::zeros()), held(Vector2::new(10.0, 0.0))]).unwrap();
+        let mut sequencer = Sequencer::new(mission, SwitchingRule::AcceptanceRadius).unwrap();
+        // Before the first update there is nothing to end.
+        assert!(!sequencer.end_hold());
+        assert_eq!(sequencer.progress(), None);
+        assert!(matches!(
+            sequencer.update(&Vector2::zeros(), 0.1).unwrap(),
+            Progress::Holding { index: 0, .. }
+        ));
+        sequencer.update(&Vector2::zeros(), 0.3).unwrap();
+        assert!(sequencer.end_hold());
+        assert_eq!(
+            sequencer.progress(),
+            Some(Progress::Moving {
+                index: 1,
+                start: Vector2::zeros(),
+                waypoint: held(Vector2::new(10.0, 0.0)),
+            })
+        );
+        // Moving: nothing changes.
+        let moving = sequencer;
+        assert!(!sequencer.end_hold());
+        assert_eq!(sequencer, moving);
+        // The next hold starts its timer afresh, and ending the last hold completes the mission.
+        let progress = sequencer.update(&Vector2::new(10.0, 0.0), 0.1).unwrap();
+        assert!(matches!(progress, Progress::Holding { index: 1, elapsed, .. } if elapsed == 0.0));
+        assert!(sequencer.end_hold());
+        assert!(sequencer.is_complete());
+        assert!(!sequencer.end_hold());
+        sequencer.abort(&Vector2::zeros()).unwrap();
+        assert!(!sequencer.end_hold());
     }
 
     #[test]

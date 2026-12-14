@@ -6,10 +6,12 @@
 //! - [`plant`]: an $N$-axis double integrator, the baseline plant for configuration-space laws,
 //!   and its rotational counterpart on $SO(3)$ for orientation laws
 //! - [`arm`]: a planar 2-link arm, a joint-space plant with forward kinematics
-//! - [`metrics`]: tracking-error and limit-violation metrics
+//! - [`vehicle`]: a kinematic unicycle, a heading autopilot, and steady or gusting wind and
+//!   current
+//! - [`metrics`]: tracking-error, limit-violation, cross-track and time-to-waypoint metrics
 //!
-//! Vehicle models (unicycle, fixed-wing, surface vessel), wind and current, and target motion
-//! arrive with the milestones that need them.
+//! The vehicle plant is generic on purpose: callers adapt it to their own vehicle rather than
+//! pick a named model. Target motion arrives with the milestone that needs it.
 //!
 //! # Examples
 //!
@@ -38,6 +40,7 @@
 pub mod arm;
 pub mod metrics;
 pub mod plant;
+pub mod vehicle;
 
 /// Re-export of the core guidance crate that the simulator drives.
 pub use orientate;
