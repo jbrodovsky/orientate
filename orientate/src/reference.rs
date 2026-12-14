@@ -171,8 +171,9 @@ pub trait Reference {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sampler<R: Reference> {
     reference: R,
-    /// The time $t_k$ of the last update, or `None` before the first.
-    elapsed: Option<R::Scalar>,
+    /// The time $t_k$ of the last update and the rounding error $c_k$ its compensated sum
+    /// carries (see [`compensated_sum`]), or `None` before the first.
+    clock: Option<(R::Scalar, R::Scalar)>,
 }
 
 impl<T: RealField + Copy, R: Reference<Scalar = T>> Sampler<R> {
@@ -199,10 +200,7 @@ impl<T: RealField + Copy, R: Reference<Scalar = T>> Sampler<R> {
     /// # Ok::<(), GuidanceError>(())
     /// ```
     pub const fn new(reference: R) -> Self {
-        Self {
-            reference,
-            elapsed: None,
-        }
+        Self { reference, clock: None }
     }
 
     /// The reference being played back.
@@ -245,7 +243,7 @@ impl<T: RealField + Copy, R: Reference<Scalar = T>> Sampler<R> {
     /// # Ok::<(), GuidanceError>(())
     /// ```
     pub fn elapsed(&self) -> T {
-        self.elapsed.unwrap_or_else(T::zero)
+        self.clock.map_or_else(T::zero, |(elapsed, _)| elapsed)
     }
 
     /// Checks whether the clock has reached the end of the reference.
@@ -270,7 +268,8 @@ impl<T: RealField + Copy, R: Reference<Scalar = T>> Sampler<R> {
     /// # Ok::<(), GuidanceError>(())
     /// ```
     pub fn is_complete(&self) -> bool {
-        self.elapsed.is_some_and(|elapsed| elapsed >= self.reference.duration())
+        self.clock
+            .is_some_and(|(elapsed, _)| elapsed >= self.reference.duration())
     }
 }
 
@@ -280,25 +279,57 @@ impl<T: RealField + Copy, R: Reference<Scalar = T>> Guidance for Sampler<R> {
     type Setpoint = R::Setpoint;
 
     /// Advances the clock, $t_k = \min(t_{k-1} + \Delta t_k, T)$ with $t_0 = 0$ on the first
-    /// update, and returns $r(t_k)$. The clock is committed only once the sample succeeds.
+    /// update, and returns $r(t_k)$. The sum is compensated, so a long reference in `f32` neither
+    /// drifts nor stalls short of $T$. The clock is committed only once the sample succeeds.
     fn update(&mut self, _state: &(), time_step: T) -> Result<R::Setpoint, GuidanceError> {
         let time_step = positive(time_step)?;
-        let elapsed = self
-            .elapsed
-            .map_or_else(T::zero, |elapsed| (elapsed + time_step).min(self.reference.duration()));
-        let setpoint = self.reference.sample(elapsed)?;
-        self.elapsed = Some(elapsed);
+        let duration = self.reference.duration();
+        let clock = match self.clock {
+            None => (T::zero(), T::zero()),
+            Some((elapsed, rounding_error)) => {
+                let (sum, rounding_error) = compensated_sum(elapsed, time_step, rounding_error);
+                // At $T$ the carried error no longer matters; dropping it means a step that
+                // overflows the sum can't leave a non-finite error behind.
+                if sum < duration {
+                    (sum, rounding_error)
+                } else {
+                    (duration, T::zero())
+                }
+            }
+        };
+        let setpoint = self.reference.sample(clock.0)?;
+        self.clock = Some(clock);
         Ok(setpoint)
     }
 
     fn reset(&mut self) {
-        self.elapsed = None;
+        self.clock = None;
     }
+}
+
+/// Adds a time step to a running sum, carrying each addition's rounding error into the next
+/// (Kahan summation).
+///
+/// ```math
+/// y = \Delta t - c, \qquad t' = t + y, \qquad c' = (t' - t) - y
+/// ```
+///
+/// A plain sum $t + \Delta t$ rounds every step to the spacing of floats near $t$: in `f32` at
+/// 1 kHz an hour of steps sums to about 3530 s, and from $t = 2^{15}$ s on, $t + 0.001 = t$, so
+/// the sum stops. The compensated sum stays within a rounding of the exact one, and once the
+/// carried error $c$ reaches a step's worth it is added in. `Sampler`'s clock and `Sequencer`'s
+/// hold timer both use it.
+///
+/// Returns $(t', c')$.
+pub(crate) fn compensated_sum<T: RealField + Copy>(elapsed: T, time_step: T, rounding_error: T) -> (T, T) {
+    let corrected_step = time_step - rounding_error;
+    let sum = elapsed + corrected_step;
+    (sum, (sum - elapsed) - corrected_step)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Reference, Sampler};
+    use super::{Reference, Sampler, compensated_sum};
     use crate::{Guidance, GuidanceError, LinearSegment, Setpoint};
     use nalgebra::{Vector1, Vector2};
 
@@ -320,6 +351,43 @@ mod tests {
             assert!((time - 0.1 * f64::from(step)).abs() < 1e-12);
             assert_eq!(setpoint, segment().sample(time).unwrap());
         }
+    }
+
+    #[test]
+    fn compensated_sum_neither_drifts_nor_stalls_in_f32() {
+        // One hour at 1 kHz: a plain f32 sum reaches only about 3530 s.
+        let (mut elapsed, mut rounding_error) = (0.0_f32, 0.0_f32);
+        for _ in 0..3_600_000_u32 {
+            (elapsed, rounding_error) = compensated_sum(elapsed, 0.001, rounding_error);
+        }
+        assert!((elapsed - 3600.0).abs() < 0.01, "{elapsed}");
+        // Past 2^15 s a plain sum stops, since 32768 + 0.001 rounds to 32768.
+        let (mut elapsed, mut rounding_error) = (32768.0_f32, 0.0_f32);
+        for _ in 0..10_000_u32 {
+            (elapsed, rounding_error) = compensated_sum(elapsed, 0.001, rounding_error);
+        }
+        assert!((elapsed - 32778.0).abs() < 0.01, "{elapsed}");
+    }
+
+    #[test]
+    fn f32_clock_keeps_time() {
+        // 100 s of 1 ms steps: a plain f32 clock would read about 99.96 s.
+        let segment = LinearSegment::minimum_jerk(Vector1::new(0.0_f32), Vector1::new(1.0), 1000.0).unwrap();
+        let mut sampler = Sampler::new(segment);
+        for _ in 0..=100_000_u32 {
+            sampler.update(&(), 0.001).unwrap();
+        }
+        assert!((sampler.elapsed() - 100.0).abs() < 1e-3, "{}", sampler.elapsed());
+        // A step that overflows the sum clamps at the end and leaves the clock usable.
+        assert_eq!(
+            sampler.update(&(), f32::MAX).unwrap(),
+            Setpoint::hold(Vector1::new(1.0))
+        );
+        assert_eq!(
+            sampler.update(&(), f32::MAX).unwrap(),
+            Setpoint::hold(Vector1::new(1.0))
+        );
+        assert!(sampler.is_complete());
     }
 
     #[test]
