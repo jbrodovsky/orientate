@@ -7,8 +7,14 @@ use common::{
     any_scalar, any_vector, call_checking_unchanged_on_err, finite_scalar, finite_vector, is_finite, positive_scalar,
     positive_vector,
 };
-use nalgebra::{Quaternion, SVector, UnitQuaternion};
+use core::f64::consts::{FRAC_PI_2, PI, TAU};
+use nalgebra::{Quaternion, SVector, UnitQuaternion, Vector2};
 use orientate::time_scaling::{MinimumJerk, TimeScaling, Trapezoidal};
+use orientate::vehicle::path::{
+    CourseRateLimiter, CourseSetpoint, IntegralLineOfSight, Line, LineOfSight, Orbit, Path, PathPoint, PathState,
+    PurePursuit, VectorField,
+};
+use orientate::vehicle::{Turn, VehicleState};
 use orientate::{
     Guidance, GuidanceError, Interpolation, LinearSegment, Mission, OrientationSetpoint, Progress, Reference, Sampler,
     Sequencer, Setpoint, SlerpSegment, SwitchingRule, Trajectory, TrajectoryPoint, ViaPoints, Waypoint,
@@ -482,5 +488,156 @@ proptest! {
         });
         prop_assert_eq!(result, Err(GuidanceError::CapacityExceeded { capacity: 3 }));
         prop_assert!(contract_held);
+    }
+}
+
+/// A line or an orbit, so one property covers both and the [`Path`] trait a caller implements
+/// for a curve of their own.
+#[derive(Debug, Clone, Copy)]
+enum AnyPath {
+    Line(Line<f64>),
+    Orbit(Orbit<f64>),
+}
+
+impl Path for AnyPath {
+    type Scalar = f64;
+
+    fn project(&self, position: &Vector2<f64>) -> Result<PathPoint<f64>, GuidanceError> {
+        match self {
+            Self::Line(line) => line.project(position),
+            Self::Orbit(orbit) => orbit.project(position),
+        }
+    }
+}
+
+/// Lines through two distinct finite points, and orbits either way round a finite center.
+fn any_path() -> impl Strategy<Value = AnyPath> {
+    prop_oneof![
+        (finite_vector::<2>(), finite_vector::<2>()).prop_filter_map("distinct points", |(start, end)| Line::new(
+            start, end
+        )
+        .ok()
+        .map(AnyPath::Line)),
+        (finite_vector::<2>(), positive_scalar(), any::<bool>()).prop_filter_map(
+            "a valid orbit",
+            |(center, radius, positive)| {
+                let turn = if positive { Turn::Positive } else { Turn::Negative };
+                Orbit::new(center, radius, turn).ok().map(AnyPath::Orbit)
+            }
+        ),
+    ]
+}
+
+/// Wraps an angle into $(-\pi, \pi]$.
+fn wrapped(angle: f64) -> f64 {
+    let turned = angle.rem_euclid(TAU);
+    if turned > PI { turned - TAU } else { turned }
+}
+
+/// Steps a path-following law and checks the guidance contract: a finite course in
+/// $(-\pi, \pi]$, or an error that leaves the law unchanged. Every input here is finite and
+/// moderate, so a time step in $(0, 10^3]$ is never refused.
+fn check_path_law<G>(law: &mut G, state: &PathState<f64>, time_step: f64) -> Result<(), TestCaseError>
+where
+    G: Guidance<Scalar = f64, State = PathState<f64>, Setpoint = CourseSetpoint<f64>> + Clone + core::fmt::Debug,
+{
+    let (result, contract_held) = call_checking_unchanged_on_err(law, |law| law.update(state, time_step));
+    prop_assert!(contract_held);
+    match result {
+        Ok(setpoint) => {
+            prop_assert!(setpoint.is_finite());
+            prop_assert!(setpoint.course > -PI && setpoint.course <= PI);
+        }
+        Err(error) => {
+            prop_assert!(matches!(
+                error,
+                GuidanceError::NonFinite | GuidanceError::InvalidParameter
+            ));
+            prop_assert!(
+                !(time_step > 0.0 && time_step <= 1e3),
+                "refused the time step {}",
+                time_step
+            );
+        }
+    }
+    Ok(())
+}
+
+proptest! {
+    /// Every path-following law, on any line or orbit and from any finite vehicle state,
+    /// returns a finite course in $(-\pi, \pi]$, and leaves itself unchanged on every rejected
+    /// time step.
+    #[test]
+    fn path_followers_keep_the_guidance_contract(
+        path in any_path(),
+        lookahead in positive_scalar(),
+        gain in positive_scalar(),
+        approach_angle in 1e-6..=FRAC_PI_2,
+        steps in proptest::collection::vec((finite_vector::<2>(), finite_vector::<2>(), any_scalar()), 0..16),
+    ) {
+        let mut line_of_sight = LineOfSight::new(lookahead).unwrap();
+        let mut integral_line_of_sight = IntegralLineOfSight::new(lookahead, gain).unwrap();
+        let mut pure_pursuit = PurePursuit::new(lookahead).unwrap();
+        let mut vector_field = VectorField::new(approach_angle, gain).unwrap();
+        for (position, velocity, time_step) in steps {
+            let state = PathState::new(&VehicleState::new(position, velocity), &path).unwrap();
+            prop_assert!(state.cross_track_error().is_finite());
+            check_path_law(&mut line_of_sight, &state, time_step)?;
+            check_path_law(&mut integral_line_of_sight, &state, time_step)?;
+            check_path_law(&mut pure_pursuit, &state, time_step)?;
+            check_path_law(&mut vector_field, &state, time_step)?;
+        }
+    }
+
+    /// A path state refuses every vehicle state with a NaN or $\pm\infty$, and otherwise has a
+    /// finite cross-track error or reports the overflow.
+    #[test]
+    fn path_state_refuses_non_finite_vehicles(
+        path in any_path(),
+        position in any_vector::<2>(),
+        velocity in any_vector::<2>(),
+    ) {
+        let vehicle = VehicleState::new(position, velocity);
+        match PathState::new(&vehicle, &path) {
+            Ok(state) => {
+                prop_assert!(vehicle.is_finite());
+                prop_assert!(state.cross_track_error().is_finite());
+            }
+            Err(error) => prop_assert_eq!(error, GuidanceError::NonFinite),
+        }
+    }
+
+    /// A course rate limiter returns a course in $(-\pi, \pi]$ that turns at most
+    /// $\dot{\chi}_{\max} \Delta t$ a step the short way round, with a rate within the limit, and
+    /// leaves itself unchanged on every rejected input.
+    #[test]
+    fn course_rate_limiter_keeps_its_limit(
+        max_course_rate in positive_scalar(),
+        steps in proptest::collection::vec((any_scalar(), any_scalar(), any_scalar()), 0..24),
+    ) {
+        let mut limiter = CourseRateLimiter::new(max_course_rate).unwrap();
+        let mut last_course = None;
+        for (course, course_rate, time_step) in steps {
+            let raw = CourseSetpoint::new(course, course_rate);
+            let (result, contract_held) =
+                call_checking_unchanged_on_err(&mut limiter, |limiter| limiter.update(&raw, time_step));
+            prop_assert!(contract_held);
+            match result {
+                Ok(setpoint) => {
+                    prop_assert!(setpoint.is_finite());
+                    prop_assert!(setpoint.course > -PI && setpoint.course <= PI);
+                    prop_assert!(setpoint.course_rate.abs() <= max_course_rate);
+                    if let Some(last_course) = last_course {
+                        let turned = wrapped(setpoint.course - last_course).abs();
+                        prop_assert!(turned <= max_course_rate * time_step * (1.0 + 1e-9) + 1e-9);
+                    }
+                    last_course = Some(setpoint.course);
+                }
+                Err(error) => prop_assert!(matches!(
+                    error,
+                    GuidanceError::NonFinite | GuidanceError::InvalidParameter
+                )),
+            }
+        }
     }
 }

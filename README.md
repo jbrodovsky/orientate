@@ -101,9 +101,9 @@ pub trait Guidance {
 - **One shared setpoint for configuration space.** `Setpoint<T, N>` carries position, velocity
   and acceleration feedforward, the input a tracking controller wants. Vehicle laws return their
   own setpoints.
-- **Frames are the caller's, then typed in `vehicle`.** A core configuration carries no frame
-  tag; the `vehicle` module gives local NED and ENU positions distinct types, so a waypoint in
-  one frame can't be followed in the other by accident.
+- **Frames are the caller's.** No type carries a frame tag, in the core or in `vehicle`: a
+  position is a plain `SVector`, and the caller states whether its axes are north and east,
+  east and north, or joint angles.
 
 ### Crate layout
 
@@ -142,7 +142,7 @@ and unchecked integer arithmetic in the core, and `unsafe` is forbidden workspac
 |---|---|
 | v0.1.0 | Generic core: the `Guidance` trait, `Setpoint`, `Waypoint`, `Trajectory`, design decisions, a double-integrator sim plant and the property-test harness |
 | v0.2.0 | N-axis trajectory generation (minimum jerk, trapezoidal with per-axis limits, time-synchronized axes, cubic and quintic via points, SO(3) orientation), a trajectory sampler, waypoint sequencing, a 2-link arm sim; first crates.io publish |
-| v0.3.0 | Vehicle path following: LOS and ILOS with wind and current compensation, pure pursuit, vector field for lines and orbits, loiter, NED/ENU types, vehicle sims |
+| v0.3.0 | Vehicle path following: LOS and ILOS with wind and current compensation, pure pursuit, vector field for lines and orbits, loiter, a unicycle sim with wind and current drift |
 | v0.4.0 | Homing and advanced vehicle guidance: pure, true and augmented PN, Dubins paths, formation, terminal-angle guidance |
 | v1.0.0 | Stable API, once every public dependency is 1.0 |
 

@@ -8,6 +8,24 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- `vehicle::VehicleState`, a position and ground velocity in the caller's frame, and
+  `vehicle::Turn`.
+- `vehicle::path`: the `Path` trait with `Line` and `Orbit`, `PathPoint`, and `PathState` (the
+  cross-track error and its rate, the path course and its rate), and the `CourseSetpoint` that
+  every vehicle law returns.
+- Path-following laws: `LineOfSight` (#7), `IntegralLineOfSight`, which cancels a steady
+  crosswind or current (#10), `PurePursuit` (#11), and `VectorField` for lines and orbits (#12,
+  #13). `CourseRateLimiter` limits how fast any of them turns.
+- docs/design.md decision 24: vehicle laws on plain vectors.
+
+### Changed
+
+- Vehicle positions are plain `SVector`s in the caller's frame. The typed NED and ENU positions
+  planned in decision 10 are dropped, and so are MAVLink mission items and named vehicle models
+  (decision 24).
+
 ## [0.2.0] - 2026-12-14
 
 N-axis trajectory generation and playback, orientation on $SO(3)$, waypoint sequencing and the
