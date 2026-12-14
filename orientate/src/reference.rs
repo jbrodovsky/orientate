@@ -311,8 +311,14 @@ impl<T: RealField + Copy, R: Reference<Scalar = T>> Guidance for Sampler<R> {
 /// (Kahan summation).
 ///
 /// ```math
-/// y = \Delta t - c, \qquad t' = t + y, \qquad c' = (t' - t) - y
+/// y = \Delta t - c, \qquad
+/// (t', c') = \begin{cases} \left( t + y, \; (t' - t) - y \right) & y > 0 \\
+///   (t, \; -y) & y \le 0 \end{cases}
 /// ```
+///
+/// $c$ is how far the sum is ahead of the exact one. A step no larger than $c$ would move the
+/// sum backward, so the sum holds and the step is taken off $c$ instead: the clock never runs
+/// backward. With $y > 0$, $t + y \ge t$ in floating point, so it never does then either.
 ///
 /// A plain sum $t + \Delta t$ rounds every step to the spacing of floats near $t$: in `f32` at
 /// 1 kHz an hour of steps sums to about 3530 s, and from $t = 2^{15}$ s on, $t + 0.001 = t$, so
@@ -323,6 +329,9 @@ impl<T: RealField + Copy, R: Reference<Scalar = T>> Guidance for Sampler<R> {
 /// Returns $(t', c')$.
 pub(crate) fn compensated_sum<T: RealField + Copy>(elapsed: T, time_step: T, rounding_error: T) -> (T, T) {
     let corrected_step = time_step - rounding_error;
+    if corrected_step <= T::zero() {
+        return (elapsed, -corrected_step);
+    }
     let sum = elapsed + corrected_step;
     (sum, (sum - elapsed) - corrected_step)
 }
@@ -367,6 +376,32 @@ mod tests {
             (elapsed, rounding_error) = compensated_sum(elapsed, 0.001, rounding_error);
         }
         assert!((elapsed - 32778.0).abs() < 0.01, "{elapsed}");
+    }
+
+    #[test]
+    fn compensated_sum_never_runs_backward() {
+        // Two large steps leave the sum ahead of the exact one; a step smaller than that lead
+        // must hold the sum, not take it back.
+        let (mut elapsed, mut rounding_error) = (0.0_f64, 0.0_f64);
+        for time_step in [
+            1.112_536_929_253_600_7e-308,
+            188_464.547_750_700_76,
+            489_849.234_963_773_1,
+        ] {
+            (elapsed, rounding_error) = compensated_sum(elapsed, time_step, rounding_error);
+        }
+        assert!(rounding_error > 0.0, "{rounding_error}");
+        let before = elapsed;
+        (elapsed, rounding_error) = compensated_sum(elapsed, 1.112_536_929_253_600_7e-308, rounding_error);
+        assert_eq!(elapsed, before);
+        assert!(rounding_error > 0.0);
+        // Steps then catch up with the lead before the sum moves on.
+        let mut previous = elapsed;
+        for _ in 0..1000_u32 {
+            (elapsed, rounding_error) = compensated_sum(elapsed, 1e-12, rounding_error);
+            assert!(elapsed >= previous);
+            previous = elapsed;
+        }
     }
 
     #[test]

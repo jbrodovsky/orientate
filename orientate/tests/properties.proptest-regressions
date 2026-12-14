@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 8f59f77a6f84f6f091e520c930c785425ed0b808b7233419e75a4f73cdc90fd6 # shrinks to first = 1.1125369292536007e-308, second = 0.0, time = 0.0, fraction = 0.4224192094346137
+cc 5b4e38c15164263b4db6d7e33d2de774c908e2aa47c148c0464e38f17423f3b0 # shrinks to start = [[0.0, 0.0, 0.0]], goal = [[0.0, 0.0, 0.0]], duration = 948828.8721312417, time_steps = [1.1125369292536007e-308, 188464.54775070076, 489849.2349637731, 1.1125369292536007e-308]

@@ -759,7 +759,10 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Guidance for Sequenc
                     index,
                     waypoint,
                     elapsed,
-                } if elapsed >= waypoint.hold_time() => self.after(index, waypoint),
+                } if elapsed >= waypoint.hold_time() => {
+                    hold_timer_error = T::zero();
+                    self.after(index, waypoint)
+                }
                 _ => break,
             };
         }
