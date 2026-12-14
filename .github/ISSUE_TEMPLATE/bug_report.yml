@@ -12,7 +12,7 @@ body:
     attributes:
       label: Version or commit
       description: The crate version, or the git commit you built from.
-      placeholder: 0.2.0 / a105fae
+      placeholder: 0.3.0 / a105fae
     validations:
       required: true
   - type: checkboxes

@@ -3,11 +3,12 @@
 Guidance in Rust, written the way the math is written: waypoints, trajectories and guidance laws
 that don't care what the state is.
 
-> **Status:** v0.2.0, on crates.io. The core builds for desktop and bare-metal targets and
+> **Status:** v0.3.0, on crates.io. The core builds for desktop and bare-metal targets and
 > generates trajectories in $N$ dimensions: straight-line and orientation (slerp) segments with
 > per-axis limits, cubic and quintic via points, the sampler that plays them back, and waypoint
-> sequencing, verified on a 2-link arm sim. Vehicle path following is next. See the
-> [roadmap](#roadmap).
+> sequencing, verified on a 2-link arm sim. Vehicles follow lines and orbits by LOS, ILOS, pure
+> pursuit or vector field, and loiter for a time or a number of turns, verified on a unicycle sim
+> with wind and current. Homing is next. See the [roadmap](#roadmap).
 
 ## Thesis
 
@@ -20,7 +21,7 @@ angles of an arm or any other set of axes. So the core is generic over the state
 scalar (`f32` or `f64`), and the `Guidance` trait puts no constraint on what a law reads. One
 `no_std`, allocation-free, panic-free API runs from a desktop simulation to a microcontroller.
 
-Domain-specific laws (vehicle path following and homing) come later, in their own module, built
+Domain-specific laws (vehicle path following now, homing next) live in their own module, built
 on the generic core rather than shaping it.
 
 **Positioning:** the online half of guidance, done properly for embedded targets. Global planning
