@@ -118,9 +118,11 @@ docs/            user guide (MkDocs); docs/design.md records design decisions
 | Flag      | Default | Enables                                                  |
 | --------- | ------- | -------------------------------------------------------- |
 | `std`     | on      | `std` support and the platform's float math              |
-| `serde`   | off     | serialization of waypoints and trajectories (planned)    |
+| `serde`   | off     | `Serialize` and `Deserialize` for `Waypoint`, `Trajectory`, `TrajectoryPoint` and `Setpoint`, without `std` |
 
 Without `std`, float math comes from `libm`, always on. There is deliberately no `alloc` feature.
+With `serde`, validated types are checked as they are read, exactly as their constructors check
+them, and a `Trajectory` reads into its fixed capacity without allocating.
 
 **Dependencies:** [`nalgebra`](https://nalgebra.org) is the one runtime dependency and is part of
 the public API. orientate stays 0.x until nalgebra reaches 1.0 (docs/design.md, "Public

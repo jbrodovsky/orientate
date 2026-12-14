@@ -12,6 +12,8 @@
 # LLVM source-based coverage: more accurate than ptrace, and works on stable.
 engine = "Llvm"
 packages = ["orientate"]
+# Count the serde impls too.
+all-features = true
 # Tarpaulin maps coverage onto every workspace source it sees; count only the core.
 exclude-files = ["orientate-sim/*", "xtask/*"]
 # Html for reading locally and as a CI artifact, Lcov for editors and services, Stdout for the log.

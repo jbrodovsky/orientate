@@ -98,7 +98,8 @@ the three crates are meant to feel like one stack.
 20. **Wire format (#23).** An opt-in `serde` feature derives `Serialize` and `Deserialize` for
     `Waypoint`, `Trajectory`, `TrajectoryPoint` and `Setpoint`, through nalgebra's
     `serde-serialize-no-std`, so it needs no `std`. Deserializing a validated type goes through
-    its constructor (`try_from`), so the invariants hold for data read off a link. MAVLink
+    its constructor, so the invariants hold for data read off a link, and an unknown field is an
+    error rather than ignored, so a misspelled optional field can't take its default. MAVLink
     mission items are a `vehicle` question for v0.3. Decided by James, 2026-12-12.
 
 ## Public dependencies (#28)
@@ -114,7 +115,7 @@ opt-in feature. Keep this table current.
 | `simba` | 0.10 (via nalgebra) | Yes, through `RealField` | Accepted with nalgebra |
 | `num-traits`, `libm` | 0.2 (via nalgebra) | No | Transitive only |
 | `heapless` | not used | No | Replaced by in-house storage (decision 12) |
-| `serde` | 1.x, planned | Behind `serde` feature | Stable, fine (#23) |
+| `serde` | 1.x | Behind `serde` feature | Stable, fine. Validated types deserialize through their constructors (#23) |
 | `proptest` | 1.x | Dev only | Not part of the API |
 | `estimate`, `regulate` | not used | No | Shared types are duplicated as plain data (#31) |
 
