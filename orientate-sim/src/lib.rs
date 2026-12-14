@@ -3,7 +3,8 @@
 //! Plants and metrics that every guidance law is verified against in closed loop. It needs
 //! `std` and never ships, so simulation dependencies stay out of the core crate's tree.
 //!
-//! - [`plant`]: an $N$-axis double integrator, the baseline plant for configuration-space laws
+//! - [`plant`]: an $N$-axis double integrator, the baseline plant for configuration-space laws,
+//!   and its rotational counterpart on $SO(3)$ for orientation laws
 //! - [`metrics`]: tracking-error metrics
 //!
 //! Vehicle models (unicycle, fixed-wing, surface vessel), wind and current, target motion and a

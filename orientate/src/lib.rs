@@ -10,13 +10,14 @@
 //! [`Sampler`] playing back a [`LinearSegment`]. More laws arrive as laid out in the README
 //! roadmap.
 //!
-//! - [`guidance`]: the [`Guidance`] trait and the configuration-space [`Setpoint`]
+//! - [`guidance`]: the [`Guidance`] trait, the configuration-space [`Setpoint`] and the
+//!   [`OrientationSetpoint`]
 //! - [`waypoint`]: [`Waypoint`], a configuration to reach
 //! - [`trajectory`]: [`Trajectory`], a fixed-capacity, time-parameterized sequence of setpoints,
 //!   and [`ViaPoints`], which samples one between its points
 //! - [`time_scaling`]: rest-to-rest time scalings $s(t)$ (minimum jerk, trapezoidal)
 //! - [`segment`]: [`LinearSegment`], a straight-line move along a time scaling, with per-axis
-//!   limits
+//!   limits, and [`SlerpSegment`], its counterpart for orientation
 //! - [`reference`](mod@reference): the [`Reference`] trait, a setpoint as a function of time, and [`Sampler`],
 //!   the guidance law that plays one back
 //! - [`mission`]: waypoint sequencing (v0.2, planned)
@@ -31,9 +32,10 @@
 //! - `std` (default): the platform's float math. Without it the crate is `no_std` and uses
 //!   `libm`.
 //! - `serde`: `Serialize` and `Deserialize` for [`Waypoint`], [`Trajectory`],
-//!   [`TrajectoryPoint`] and [`Setpoint`], with or without `std`. A waypoint or trajectory is
-//!   checked as it is read, exactly as its constructor checks it, so data off a link can't break
-//!   an invariant. An unknown field is an error, so a misspelled optional field can't
+//!   [`TrajectoryPoint`], [`Setpoint`] and [`OrientationSetpoint`], with or without `std`. A
+//!   waypoint or trajectory is checked as it is read, exactly as its constructor checks it, and an
+//!   orientation is normalized, so data off a link can't break an invariant. An unknown field is
+//!   an error, so a misspelled optional field can't
 //!   silently take its default. With `serde_json`, turn on its `float_roundtrip` feature to read
 //!   floats back bit for bit.
 //!
@@ -99,12 +101,12 @@ mod validate;
 
 /// Re-export of the error type returned throughout this crate.
 pub use error::GuidanceError;
-/// Re-export of the guidance trait and the configuration-space setpoint.
-pub use guidance::{Guidance, Setpoint};
+/// Re-export of the guidance trait and the setpoints.
+pub use guidance::{Guidance, OrientationSetpoint, Setpoint};
 /// Re-export of the time-indexed reference trait and the law that samples it.
 pub use reference::{Reference, Sampler};
-/// Re-export of the straight-line segment.
-pub use segment::LinearSegment;
+/// Re-export of the segments: straight lines and rotations.
+pub use segment::{LinearSegment, SlerpSegment};
 /// Re-export of the trajectory container, its samples, and its via-point sampling.
 pub use trajectory::{Interpolation, Trajectory, TrajectoryPoint, ViaPoints};
 /// Re-export of the waypoint and its builder.

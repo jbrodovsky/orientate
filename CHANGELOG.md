@@ -21,14 +21,18 @@ minor version bump (0.x) may contain breaking changes.
 - `trajectory::ViaPoints`: samples a `Trajectory` between its points with cubic ($C^1$) or
   quintic ($C^2$) Hermite polynomials, so a `Sampler` plays an uploaded trajectory back (#35,
   #37).
-- docs/design.md decisions 16 to 21: concrete spaces with a shared time scaling, per-axis limits,
-  references and the sampler, the `serde` wire format (#23), and via points.
+- docs/design.md decisions 16 to 22: concrete spaces with a shared time scaling, per-axis limits,
+  references and the sampler, the `serde` wire format (#23), via points, and orientation segments.
 - The `serde` feature: `Serialize` and `Deserialize` for `Waypoint`, `Trajectory`,
-  `TrajectoryPoint` and `Setpoint`, with or without `std`. A `Waypoint` deserializes through its
-  builder and a `Trajectory` (a sequence of points) through `push`, so data read off a link is
-  checked like data built in code, and nothing is allocated. Unknown fields are rejected, so a
-  misspelled optional field can't silently take its default (#23).
+  `TrajectoryPoint`, `Setpoint` and `OrientationSetpoint`, with or without `std`. A `Waypoint`
+  deserializes through its builder and a `Trajectory` (a sequence of points) through `push`, so
+  data read off a link is checked like data built in code, and nothing is allocated. Unknown fields
+  are rejected, so a misspelled optional field can't silently take its default (#23).
 - `TryFrom<WaypointBuilder>` for `Waypoint`, the same check as `WaypointBuilder::build`.
+- `segment::SlerpSegment`: rest-to-rest rotations on $SO(3)$ along the shortest arc, along any
+  time scaling, with per-axis body-rate limits; and `OrientationSetpoint`, an orientation with
+  body-frame angular velocity and acceleration feedforward (#38).
+- `orientate-sim`: `AttitudeDoubleIntegrator`, a rotational double integrator on $SO(3)$.
 
 ### Changed
 
