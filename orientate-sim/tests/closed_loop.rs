@@ -144,9 +144,11 @@ fn saturated_plant_lags_but_stays_finite() {
 fn arm_joints_walk_a_mission_leg_by_leg_with_holds() {
     // The sequencer reads the plant; each new leg becomes a trapezoidal segment from the leg's
     // start to its waypoint, which a sampler plays to the PD tracker. During a hold the finished
-    // segment keeps commanding the waypoint. Each leg starts from rest, but the reference is
-    // still moving at sqrt(2 a R) when the plant enters the radius, so the radius is near joint
-    // resolution: at 1 mrad that velocity step alone makes an 8 mrad tracking error.
+    // segment keeps commanding the waypoint. The plant can enter the radius a few steps before
+    // its reference comes to rest, and the sequencer then moves on at once if the waypoint has
+    // no hold. Each leg's segment starts from rest, so it waits until the previous segment has
+    // finished: starting it early would step the reference velocity, and a closely tracking
+    // plant can still be moving at several cm/s inside a small radius.
     let max_velocity = SVector::<f64, 6>::repeat(1.5);
     let max_acceleration = SVector::<f64, 6>::repeat(3.0);
     let radius = 1e-5;
@@ -178,7 +180,11 @@ fn arm_joints_walk_a_mission_leg_by_leg_with_holds() {
     loop {
         let progress = sequencer.update(plant.position(), time_step).unwrap();
         match progress {
-            Progress::Moving { index, start, waypoint } if leg.as_ref().is_none_or(|(active, _)| *active != index) => {
+            Progress::Moving { index, start, waypoint }
+                if leg
+                    .as_ref()
+                    .is_none_or(|(active, sampler)| *active != index && sampler.is_complete()) =>
+            {
                 // Legs start in order, each from the waypoint before it.
                 assert_eq!(index, leg.as_ref().map_or(0, |(active, _)| active + 1));
                 let segment =
@@ -230,10 +236,11 @@ fn arm_joints_walk_a_mission_leg_by_leg_with_holds() {
             "{summary}"
         );
     }
-    // The mission takes the planned motion and the holds, plus the time the plant takes to
-    // settle into the radius after each segment ends: about 50 ms per waypoint at these gains.
+    // The mission takes the planned motion and the holds, give or take a few steps per waypoint:
+    // a closely tracking plant enters each radius just before its reference comes to rest, or
+    // just after.
     let settling = elapsed - (planned_time + hold_time);
-    assert!((0.0..0.2).contains(&settling), "{summary}");
+    assert!(settling.abs() < 0.05, "{summary}");
     // The trapezoid's acceleration steps, followed a step late by the plant, set the error.
     assert!(metrics.max_error().unwrap() < 1e-3, "{summary}");
     assert!(peak_velocity <= max_velocity * (1.0 + 1e-12), "{summary}");

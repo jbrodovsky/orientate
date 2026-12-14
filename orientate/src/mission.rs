@@ -61,6 +61,7 @@
 
 use nalgebra::{RealField, SVector};
 
+use crate::reference::compensated_sum;
 use crate::storage::FixedVec;
 use crate::time_scaling::constant;
 use crate::validate::{finite_vector, positive};
@@ -499,7 +500,7 @@ pub struct Sequencer<T: RealField + Copy, const N: usize, const CAP: usize> {
     /// `None` before the first update after `new` or `reset`.
     progress: Option<Progress<T, N>>,
     /// The rounding error $c$ carried by the hold timer's compensated sum (see
-    /// [`compensated_sum`]), zero when a hold starts.
+    /// `reference::compensated_sum`), zero when a hold starts.
     hold_timer_error: T,
 }
 
@@ -758,7 +759,10 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Guidance for Sequenc
                     index,
                     waypoint,
                     elapsed,
-                } if elapsed >= waypoint.hold_time() => self.after(index, waypoint),
+                } if elapsed >= waypoint.hold_time() => {
+                    hold_timer_error = T::zero();
+                    self.after(index, waypoint)
+                }
                 _ => break,
             };
         }
@@ -823,28 +827,9 @@ fn sign_safe_difference<T: RealField + Copy, const N: usize>(
     }
 }
 
-/// Adds a time step to a running sum, carrying each addition's rounding error into the next
-/// (Kahan summation).
-///
-/// ```math
-/// y = \Delta t - c, \qquad t' = t + y, \qquad c' = (t' - t) - y
-/// ```
-///
-/// A plain sum $t + \Delta t$ rounds every step to the spacing of floats near $t$: in `f32` at
-/// 1 kHz a one-hour hold ends about 70 s late, and from $t = 2^{15}$ s on, $t + 0.001 = t$, so
-/// the sum stops. The compensated sum stays within a rounding of the exact one, and once the
-/// carried error $c$ reaches a step's worth it is added in.
-///
-/// Returns $(t', c')$.
-fn compensated_sum<T: RealField + Copy>(elapsed: T, time_step: T, rounding_error: T) -> (T, T) {
-    let corrected_step = time_step - rounding_error;
-    let sum = elapsed + corrected_step;
-    (sum, (sum - elapsed) - corrected_step)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Mission, Progress, Sequencer, SwitchingRule, compensated_sum, passed_leg_plane};
+    use super::{Mission, Progress, Sequencer, SwitchingRule, passed_leg_plane};
     use crate::{Guidance, GuidanceError, Waypoint};
     use nalgebra::{SVector, Vector2};
 
@@ -1096,22 +1081,6 @@ mod tests {
         assert!(!passed_leg_plane(&start, &start, &waypoint));
         assert!(passed_leg_plane(&waypoint, &start, &waypoint));
         assert!(passed_leg_plane(&SVector::<f64, 1>::new(5.0 * unit), &start, &waypoint));
-    }
-
-    #[test]
-    fn hold_timer_neither_drifts_nor_stalls_in_f32() {
-        // One hour at 1 kHz: a plain f32 sum ends about 70 s long.
-        let (mut elapsed, mut rounding_error) = (0.0_f32, 0.0_f32);
-        for _ in 0..3_600_000_u32 {
-            (elapsed, rounding_error) = compensated_sum(elapsed, 0.001, rounding_error);
-        }
-        assert!((elapsed - 3600.0).abs() < 0.01, "{elapsed}");
-        // Past 2^15 s a plain sum stops, since 32768 + 0.001 rounds to 32768.
-        let (mut elapsed, mut rounding_error) = (32768.0_f32, 0.0_f32);
-        for _ in 0..10_000_u32 {
-            (elapsed, rounding_error) = compensated_sum(elapsed, 0.001, rounding_error);
-        }
-        assert!((elapsed - 32778.0).abs() < 0.01, "{elapsed}");
     }
 
     #[test]

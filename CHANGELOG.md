@@ -8,6 +8,11 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-14
+
+N-axis trajectory generation and playback, orientation on $SO(3)$, waypoint sequencing and the
+`serde` wire format.
+
 ### Added
 
 - `segment::LinearSegment`: straight-line, rest-to-rest moves in $N$ dimensions along any time
@@ -51,7 +56,7 @@ minor version bump (0.x) may contain breaking changes.
 ## [0.1.0] - 2026-12-12
 
 The generic core: contracts, design decisions, a simulation plant and the safety property tests.
-Tagged on GitHub only; the first crates.io release is 0.2.0.
+Published to crates.io and tagged on GitHub.
 
 ### Added
 
@@ -78,5 +83,6 @@ Tagged on GitHub only; the first crates.io release is 0.2.0.
 - Community files: CONTRIBUTING, CITATION, CODE_OF_CONDUCT, SECURITY, and issue and pull
   request templates.
 
-[Unreleased]: https://github.com/jbrodovsky/orientate/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/jbrodovsky/orientate/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/jbrodovsky/orientate/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jbrodovsky/orientate/releases/tag/v0.1.0

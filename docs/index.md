@@ -7,11 +7,10 @@ Guidance turns a plan into setpoints. The core works on configurations $q \in \m
 whatever their axes mean, and returns a position with velocity and acceleration feedforward for
 a controller to track. The core is `no_std`, never allocates and never panics.
 
-!!! warning "Status: v0.1.0"
-    Tagged on GitHub, not yet on crates.io. The contracts (`Guidance`, `Setpoint`, `Waypoint`,
-    `Trajectory`) are in place; v0.2 trajectory generation (straight-line and orientation segments
-    with per-axis limits, cubic and quintic via points, a sampler, and waypoint sequencing,
-    verified on a 2-link arm sim) is under way.
+!!! warning "Status: v0.2.0"
+    On crates.io. Trajectory generation in $N$ dimensions is in place (straight-line and
+    orientation segments with per-axis limits, cubic and quintic via points, a sampler, and
+    waypoint sequencing, verified on a 2-link arm sim); vehicle path following is next.
 
 ## An example law
 
