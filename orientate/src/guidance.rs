@@ -192,7 +192,7 @@ pub trait Guidance {
 /// uses `position` as its reference and `velocity` and `acceleration` as feedforward.
 ///
 /// Plain data with public fields: a law guarantees its setpoints are finite, and
-/// [`Setpoint::is_finite`] checks one built by hand.
+/// [`Setpoint::is_finite`] checks one built by hand, or one read with the `serde` feature.
 ///
 /// # Examples
 ///
@@ -205,6 +205,8 @@ pub trait Guidance {
 /// assert!(setpoint.is_finite());
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Setpoint<T: RealField + Copy, const N: usize> {
     /// The reference configuration $q_d$.
     pub position: SVector<T, N>,
@@ -305,7 +307,10 @@ impl<T: RealField + Copy, const N: usize> Setpoint<T, N> {
 /// \omega_d$ plus feedback.
 ///
 /// Plain data with public fields, like [`Setpoint`]: a law guarantees its setpoints are finite,
-/// and [`OrientationSetpoint::is_finite`] checks one built by hand.
+/// and [`OrientationSetpoint::is_finite`] checks one built by hand, or one read with the `serde`
+/// feature. On the wire the orientation is the quaternion's $[x, y, z, w]$ coordinates, and it
+/// is read like [`UnitQuaternion::from_quaternion`] builds one in code: normalized, and an error
+/// if it is zero or not finite, so a misformed quaternion can't scale the vectors it rotates.
 ///
 /// # Examples
 ///
@@ -322,8 +327,11 @@ impl<T: RealField + Copy, const N: usize> Setpoint<T, N> {
 /// assert!(setpoint.is_finite());
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct OrientationSetpoint<T: RealField + Copy> {
     /// The reference orientation $q_d$, body frame to fixed frame.
+    #[cfg_attr(feature = "serde", serde(deserialize_with = "deserialize_unit_quaternion"))]
     pub orientation: UnitQuaternion<T>,
     /// The angular velocity feedforward $\omega_d$, in the body frame.
     pub angular_velocity: Vector3<T>,
@@ -412,6 +420,35 @@ impl<T: RealField + Copy> OrientationSetpoint<T> {
                 .into_iter()
                 .all(|vector| vector.iter().all(ComplexField::is_finite))
     }
+}
+
+/// Reads a unit quaternion off the wire the way it is built in code: normalized.
+///
+/// nalgebra's own `Unit` deserializer wraps the value as it is, so a quaternion of norm 2 would
+/// pass as a rotation and scale every vector it rotated. Here $q$ becomes $q / \lVert q \rVert$,
+/// as in [`UnitQuaternion::from_quaternion`], which keeps a quaternion written by this crate
+/// within an ulp of itself.
+///
+/// # Errors
+///
+/// A deserializer error for a quaternion with a NaN or $\pm\infty$ coordinate or an overflowing
+/// norm ([`GuidanceError::NonFinite`]), or for the zero quaternion, which is no rotation
+/// ([`GuidanceError::InvalidParameter`]).
+#[cfg(feature = "serde")]
+fn deserialize_unit_quaternion<'de, D, T>(deserializer: D) -> Result<UnitQuaternion<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: RealField + Copy + serde::Deserialize<'de>,
+{
+    let quaternion = <nalgebra::Quaternion<T> as serde::Deserialize>::deserialize(deserializer)?;
+    let norm = quaternion.norm();
+    if !(quaternion.coords.iter().all(ComplexField::is_finite) && norm.is_finite()) {
+        return Err(serde::de::Error::custom(GuidanceError::NonFinite));
+    }
+    if norm <= T::zero() {
+        return Err(serde::de::Error::custom(GuidanceError::InvalidParameter));
+    }
+    Ok(UnitQuaternion::from_quaternion(quaternion))
 }
 
 #[cfg(test)]

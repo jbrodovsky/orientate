@@ -23,7 +23,7 @@ fmt-fix:
     cargo fmt --all
 
 # clippy: the full feature matrix.
-clippy: clippy-default clippy-no-std
+clippy: clippy-default clippy-no-std clippy-serde clippy-no-std-serde
 
 # clippy (default)
 clippy-default:
@@ -33,9 +33,18 @@ clippy-default:
 clippy-no-std:
     cargo clippy --workspace --exclude orientate-sim --all-targets --no-default-features
 
-# test (unit tests, property tests and doctests)
+# clippy (serde)
+clippy-serde:
+    cargo clippy --workspace --all-targets --features orientate/serde
+
+# clippy (no_std + serde)
+clippy-no-std-serde:
+    cargo clippy --workspace --exclude orientate-sim --all-targets --no-default-features --features orientate/serde
+
+# test (unit tests, property tests and doctests), without and with every optional feature
 test:
     cargo test --workspace
+    cargo test --workspace --features orientate/serde
 
 # coverage: unit and property tests of the core, gated at 90% (tarpaulin.toml). Report in
 # target/coverage/tarpaulin-report.html. Needs `cargo install cargo-tarpaulin`.
@@ -44,7 +53,7 @@ coverage:
 
 # rustdoc
 rustdoc:
-    cargo doc --workspace --no-deps
+    cargo doc --workspace --no-deps --features orientate/serde
 
 # doc comments: every public item follows the template in AGENTS.md ("Doc comments").
 doc-lint:
@@ -54,6 +63,8 @@ doc-lint:
 user-guide:
     uvx --with-requirements docs/requirements.txt mkdocs build --strict
 
-# bare metal (thumbv7em-none-eabihf): any std use in the core fails to link.
+# bare metal (thumbv7em-none-eabihf): any std use in the core, or in serde through it, fails
+# to link.
 bare-metal:
     cargo build -p orientate --no-default-features --target thumbv7em-none-eabihf
+    cargo build -p orientate --no-default-features --features serde --target thumbv7em-none-eabihf

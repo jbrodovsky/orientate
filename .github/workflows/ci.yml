@@ -47,6 +47,10 @@ jobs:
           # features across the workspace, so it is excluded here or it would turn std back on.
           - name: no_std
             flags: --exclude orientate-sim --no-default-features
+          - name: serde
+            flags: --features orientate/serde
+          - name: no_std + serde
+            flags: --exclude orientate-sim --no-default-features --features orientate/serde
     steps:
       - uses: actions/checkout@v7
       - name: Install pinned toolchain
@@ -65,6 +69,8 @@ jobs:
         run: rustup toolchain install && rustup show
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
+      # With every optional feature, so the serde round trips and their doctests run too.
+      - run: cargo test --workspace --features orientate/serde
 
   coverage:
     name: coverage (tarpaulin)
@@ -97,7 +103,7 @@ jobs:
       - name: Install pinned toolchain
         run: rustup toolchain install && rustup show
       - uses: Swatinem/rust-cache@v2
-      - run: cargo doc --workspace --no-deps
+      - run: cargo doc --workspace --no-deps --features orientate/serde
 
   doc-lint:
     name: doc comments (xtask doc-lint)
@@ -128,5 +134,7 @@ jobs:
       - name: Install pinned toolchain
         run: rustup toolchain install && rustup show
       - uses: Swatinem/rust-cache@v2
-      # No std on the target, so any accidental std use in the core fails to link here.
+      # No std on the target, so any accidental std use in the core, or in serde through it,
+      # fails to link here.
       - run: cargo build -p orientate --no-default-features --target thumbv7em-none-eabihf
+      - run: cargo build -p orientate --no-default-features --features serde --target thumbv7em-none-eabihf

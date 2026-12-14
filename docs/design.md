@@ -98,7 +98,8 @@ the three crates are meant to feel like one stack.
 20. **Wire format (#23).** An opt-in `serde` feature derives `Serialize` and `Deserialize` for
     `Waypoint`, `Trajectory`, `TrajectoryPoint` and `Setpoint`, through nalgebra's
     `serde-serialize-no-std`, so it needs no `std`. Deserializing a validated type goes through
-    its constructor (`try_from`), so the invariants hold for data read off a link. MAVLink
+    its constructor, so the invariants hold for data read off a link, and an unknown field is an
+    error rather than ignored, so a misspelled optional field can't take its default. MAVLink
     mission items are a `vehicle` question for v0.3. Decided by James, 2026-12-12.
 22. **Orientation segments (#38).** `SlerpSegment` turns from $q_0$ to $q_f$ about the fixed
     axis of the shortest rotation, $\phi = \operatorname{Log}(q_0^{-1} \otimes q_f)$ with
@@ -111,7 +112,11 @@ the three crates are meant to feel like one stack.
     $\lVert \omega \rVert$ instead is a scaling built with the limits divided by the angle. If
     $q_f$ is on the far hemisphere the segment ends at $-q_f$, the same rotation, so the
     quaternion stays continuous; both ends are exact. `orientate-sim` gains the matching plant,
-    a rotational double integrator on $SO(3)$.
+    a rotational double integrator on $SO(3)$. With the `serde` feature `OrientationSetpoint` is
+    plain data like `Setpoint` (decision 20), with the quaternion as $[x, y, z, w]$. nalgebra
+    reads a `UnitQuaternion` without normalizing it, so the orientation is read through
+    `UnitQuaternion::from_quaternion` instead: normalized, and an error if it is zero or not
+    finite, so a quaternion off a link can't scale the vectors it rotates.
 
 ## Public dependencies (#28)
 
@@ -126,7 +131,7 @@ opt-in feature. Keep this table current.
 | `simba` | 0.10 (via nalgebra) | Yes, through `RealField` | Accepted with nalgebra |
 | `num-traits`, `libm` | 0.2 (via nalgebra) | No | Transitive only |
 | `heapless` | not used | No | Replaced by in-house storage (decision 12) |
-| `serde` | 1.x, planned | Behind `serde` feature | Stable, fine (#23) |
+| `serde` | 1.x | Behind `serde` feature | Stable, fine. Validated types deserialize through their constructors (#23) |
 | `proptest` | 1.x | Dev only | Not part of the API |
 | `estimate`, `regulate` | not used | No | Shared types are duplicated as plain data (#31) |
 
