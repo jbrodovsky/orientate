@@ -68,6 +68,7 @@ jobs:
       - name: Install pinned toolchain
         run: rustup toolchain install && rustup show
       - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace
       # With every optional feature, so the serde round trips and their doctests run too.
       - run: cargo test --workspace --features orientate/serde
 
@@ -135,4 +136,5 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # No std on the target, so any accidental std use in the core, or in serde through it,
       # fails to link here.
+      - run: cargo build -p orientate --no-default-features --target thumbv7em-none-eabihf
       - run: cargo build -p orientate --no-default-features --features serde --target thumbv7em-none-eabihf

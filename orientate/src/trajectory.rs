@@ -41,6 +41,7 @@ use crate::{GuidanceError, Setpoint};
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct TrajectoryPoint<T: RealField + Copy, const N: usize> {
     /// The time $t_k$ of the sample, in seconds.
     pub time: T,
@@ -371,7 +372,11 @@ where
     fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut points: A) -> Result<Self::Value, A::Error> {
         let mut trajectory = Trajectory::new();
         while let Some(point) = points.next_element()? {
-            trajectory.push(point).map_err(serde::de::Error::custom)?;
+            // The index of the point being pushed, so a long upload's error names the bad one.
+            let index = trajectory.len();
+            trajectory
+                .push(point)
+                .map_err(|error| serde::de::Error::custom(format_args!("point {index}: {error}")))?;
         }
         Ok(trajectory)
     }

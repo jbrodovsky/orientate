@@ -59,6 +59,10 @@ fn waypoint_read_off_a_link_is_checked() {
             "{error}"
         );
     }
+    // A misspelled optional field is refused, not ignored: otherwise the hold would be zero.
+    let misspelled = r#"{"configuration":[0.0,0.0],"acceptance_radius":1.0,"hold_tme":30.0}"#;
+    let error = serde_json::from_str::<Waypoint<f64, 2>>(misspelled).unwrap_err();
+    assert!(error.to_string().contains("unknown field `hold_tme`"), "{error}");
     // A configuration of the wrong dimension is a format error, never a panic.
     assert!(serde_json::from_str::<Waypoint<f64, 2>>(r#"{"configuration":[0.0],"acceptance_radius":1.0}"#).is_err());
 }
@@ -88,6 +92,20 @@ fn trajectory_read_off_a_link_is_checked() {
         error.to_string().contains("parameter is outside its valid range"),
         "{error}"
     );
+
+    // The error names the bad point, so a long upload can be fixed.
+    let duplicate = serde_json::to_string(&[point(0.0), point(1.0), point(1.0)]).unwrap();
+    let error = serde_json::from_str::<Trajectory<f64, 2, 4>>(&duplicate).unwrap_err();
+    assert!(error.to_string().starts_with("point 2: "), "{error}");
+
+    // Plain-data types refuse unknown fields too.
+    let extra = r#"[{"time":0.0,"setpoint":{"position":[0.0,0.0],"velocity":[0.0,0.0],"acceleration":[0.0,0.0],"jerk":[0.0,0.0]}}]"#;
+    let error = serde_json::from_str::<Trajectory<f64, 2, 4>>(extra).unwrap_err();
+    assert!(error.to_string().contains("unknown field `jerk`"), "{error}");
+    let extra =
+        r#"[{"time":0.0,"tme":1.0,"setpoint":{"position":[0.0,0.0],"velocity":[0.0,0.0],"acceleration":[0.0,0.0]}}]"#;
+    let error = serde_json::from_str::<Trajectory<f64, 2, 4>>(extra).unwrap_err();
+    assert!(error.to_string().contains("unknown field `tme`"), "{error}");
 
     let too_many = serde_json::to_string(&[point(0.0), point(1.0), point(2.0)]).unwrap();
     let error = serde_json::from_str::<Trajectory<f64, 2, 2>>(&too_many).unwrap_err();

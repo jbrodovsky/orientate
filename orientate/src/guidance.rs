@@ -206,6 +206,7 @@ pub trait Guidance {
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Setpoint<T: RealField + Copy, const N: usize> {
     /// The reference configuration $q_d$.
     pub position: SVector<T, N>,

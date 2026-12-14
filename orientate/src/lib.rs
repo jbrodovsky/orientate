@@ -32,8 +32,9 @@
 //! - `serde`: `Serialize` and `Deserialize` for [`Waypoint`], [`Trajectory`],
 //!   [`TrajectoryPoint`] and [`Setpoint`], with or without `std`. A waypoint or trajectory is
 //!   checked as it is read, exactly as its constructor checks it, so data off a link can't break
-//!   an invariant. With `serde_json`, turn on its `float_roundtrip` feature to read floats back
-//!   bit for bit.
+//!   an invariant. An unknown field is an error, so a misspelled optional field can't
+//!   silently take its default. With `serde_json`, turn on its `float_roundtrip` feature to read
+//!   floats back bit for bit.
 //!
 //! # Examples
 //!
@@ -61,8 +62,7 @@
 //! With the `serde` feature, a waypoint uploaded as JSON is checked as it is read:
 //!
 //! ```
-//! # #[cfg(feature = "serde")]
-//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! # #[cfg(feature = "serde")] {
 //! use orientate::Waypoint;
 //!
 //! let uploaded = r#"{"configuration": [100.0, 50.0, -20.0], "acceptance_radius": 2.0}"#;
@@ -71,10 +71,12 @@
 //!
 //! let bad_radius = r#"{"configuration": [100.0, 50.0, -20.0], "acceptance_radius": -2.0}"#;
 //! assert!(serde_json::from_str::<Waypoint<f64, 3>>(bad_radius).is_err());
-//! # Ok(())
+//!
+//! let misspelled = r#"{"configuration": [100.0, 50.0, -20.0], "acceptance_radius": 2.0,
+//!     "hold_tme": 30.0}"#;
+//! assert!(serde_json::from_str::<Waypoint<f64, 3>>(misspelled).is_err());
 //! # }
-//! # #[cfg(not(feature = "serde"))]
-//! # fn main() {}
+//! # Ok::<(), serde_json::Error>(())
 //! ```
 // Tests link `std` so they can assert on `to_string()` and friends in every feature
 // combination. The library itself stays `no_std`: the non-test lib target and the bare-metal

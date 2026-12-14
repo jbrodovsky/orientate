@@ -41,8 +41,9 @@ clippy-serde:
 clippy-no-std-serde:
     cargo clippy --workspace --exclude orientate-sim --all-targets --no-default-features --features orientate/serde
 
-# test (unit tests, property tests and doctests), with every optional feature
+# test (unit tests, property tests and doctests), without and with every optional feature
 test:
+    cargo test --workspace
     cargo test --workspace --features orientate/serde
 
 # coverage: unit and property tests of the core, gated at 90% (tarpaulin.toml). Report in
@@ -65,4 +66,5 @@ user-guide:
 # bare metal (thumbv7em-none-eabihf): any std use in the core, or in serde through it, fails
 # to link.
 bare-metal:
+    cargo build -p orientate --no-default-features --target thumbv7em-none-eabihf
     cargo build -p orientate --no-default-features --features serde --target thumbv7em-none-eabihf

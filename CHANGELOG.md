@@ -22,7 +22,8 @@ minor version bump (0.x) may contain breaking changes.
 - The `serde` feature: `Serialize` and `Deserialize` for `Waypoint`, `Trajectory`,
   `TrajectoryPoint` and `Setpoint`, with or without `std`. A `Waypoint` deserializes through its
   builder and a `Trajectory` (a sequence of points) through `push`, so data read off a link is
-  checked like data built in code, and nothing is allocated (#23).
+  checked like data built in code, and nothing is allocated. Unknown fields are rejected, so a
+  misspelled optional field can't silently take its default (#23).
 - `TryFrom<WaypointBuilder>` for `Waypoint`, the same check as `WaypointBuilder::build`.
 
 ### Changed
