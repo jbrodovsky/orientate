@@ -18,9 +18,10 @@
 //! ```
 //!
 //! The sequencer then holds for the waypoint's hold time $t_h$, counted from the update that
-//! reached it whatever the configuration does meanwhile, and starts the next leg. After the last waypoint it is complete. One update makes
-//! every switch its configuration and time step allow, so waypoints reached in the same update
-//! are passed in that update; a hold stops the cascade until its time is up.
+//! reached it whatever the configuration does meanwhile, and starts the next leg. After the last
+//! waypoint it is complete. One update makes every switch its configuration and time step allow,
+//! so waypoints reached in the same update are passed in that update; a hold stops the cascade
+//! until its time is up.
 //!
 //! The sequencer is a [`Guidance`] law whose setpoint is its [`Progress`]: moving along a leg,
 //! holding at a waypoint, complete, or aborted. The law below it acts on that: a
@@ -497,6 +498,9 @@ pub struct Sequencer<T: RealField + Copy, const N: usize, const CAP: usize> {
     switching_rule: SwitchingRule,
     /// `None` before the first update after `new` or `reset`.
     progress: Option<Progress<T, N>>,
+    /// The rounding error $c$ carried by the hold timer's compensated sum (see
+    /// [`compensated_sum`]), zero when a hold starts.
+    hold_timer_error: T,
 }
 
 impl<T: RealField + Copy, const N: usize, const CAP: usize> Sequencer<T, N, CAP> {
@@ -533,6 +537,7 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Sequencer<T, N, CAP>
             first_waypoint,
             switching_rule,
             progress: None,
+            hold_timer_error: T::zero(),
         })
     }
 
@@ -669,6 +674,15 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Sequencer<T, N, CAP>
     }
 
     /// Checks whether `configuration` has reached the waypoint at the end of the leg from `start`.
+    ///
+    /// ```math
+    /// \lVert q - q_i \rVert \le r_i
+    /// \quad \lor \quad
+    /// \left( (q - q_i) \cdot (q_i - p_i) \ge 0 \right)
+    /// ```
+    ///
+    /// The second test, past the plane through $q_i$ normal to the leg, applies only under
+    /// [`SwitchingRule::AcceptanceRadiusOrLegPlane`].
     fn reached(
         &self,
         configuration: &SVector<T, N>,
@@ -700,13 +714,15 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Guidance for Sequenc
     type State = SVector<T, N>;
     type Setpoint = Progress<T, N>;
 
-    /// Advances the hold timer by $\Delta t_k$, then makes every switch that the configuration
-    /// and the hold times allow, and returns the progress. Each switch moves to a later
+    /// Advances the hold timer by $\Delta t_k$ (a compensated sum, so a long hold in `f32` neither
+    /// drifts nor stalls), then makes every switch that the configuration and the hold times
+    /// allow, and returns the progress. Each switch moves to a later
     /// waypoint, a hold, or the end, so the loop runs at most $2n + 1$ times. The progress is
     /// committed only once every check has passed.
     fn update(&mut self, configuration: &SVector<T, N>, time_step: T) -> Result<Progress<T, N>, GuidanceError> {
         finite_vector(configuration)?;
         let time_step = positive(time_step)?;
+        let mut hold_timer_error = self.hold_timer_error;
         let mut progress = match self.progress {
             None => Progress::Moving {
                 index: 0,
@@ -717,16 +733,21 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Guidance for Sequenc
                 index,
                 waypoint,
                 elapsed,
-            }) => Progress::Holding {
-                index,
-                waypoint,
-                elapsed: elapsed + time_step,
-            },
+            }) => {
+                let (elapsed, rounding_error) = compensated_sum(elapsed, time_step, hold_timer_error);
+                hold_timer_error = rounding_error;
+                Progress::Holding {
+                    index,
+                    waypoint,
+                    elapsed,
+                }
+            }
             Some(progress) => progress,
         };
         loop {
             progress = match progress {
                 Progress::Moving { index, start, waypoint } if self.reached(configuration, &start, &waypoint)? => {
+                    hold_timer_error = T::zero();
                     Progress::Holding {
                         index,
                         waypoint,
@@ -741,12 +762,14 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Guidance for Sequenc
                 _ => break,
             };
         }
+        self.hold_timer_error = hold_timer_error;
         self.progress = Some(progress);
         Ok(progress)
     }
 
     fn reset(&mut self) {
         self.progress = None;
+        self.hold_timer_error = T::zero();
     }
 }
 
@@ -757,21 +780,21 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Guidance for Sequenc
 /// (q - q_i) \cdot (q_i - p_i) \ge 0
 /// ```
 ///
-/// Only the sign matters, so both differences are taken of halved vectors, which can't overflow,
-/// and each is divided by its largest component before the dot product, which then can't
-/// overflow either. A zero-length leg has no plane, so nothing is past it.
+/// Only the sign matters. Each difference is taken directly, which is exact for subnormals, or of
+/// halved vectors if it would overflow (see [`sign_safe_difference`]), and each is divided by
+/// its largest component before the dot product, which then can't overflow either. A
+/// zero-length leg has no plane, so nothing is past it.
 fn passed_leg_plane<T: RealField + Copy, const N: usize>(
     configuration: &SVector<T, N>,
     start: &SVector<T, N>,
     waypoint: &SVector<T, N>,
 ) -> bool {
-    let half = constant::<T>(0.5);
-    let leg = waypoint.scale(half) - start.scale(half);
+    let leg = sign_safe_difference(waypoint, start);
     let leg_scale = leg.amax();
     if leg_scale == T::zero() {
         return false;
     }
-    let offset = configuration.scale(half) - waypoint.scale(half);
+    let offset = sign_safe_difference(configuration, waypoint);
     let offset_scale = offset.amax();
     if offset_scale == T::zero() {
         return true;
@@ -779,9 +802,49 @@ fn passed_leg_plane<T: RealField + Copy, const N: usize>(
     offset.unscale(offset_scale).dot(&leg.unscale(leg_scale)) >= T::zero()
 }
 
+/// The difference $a - b$, or a vector with the same signs if that overflows.
+///
+/// ```math
+/// a - b \quad \text{if finite, else} \quad \tfrac{1}{2} a - \tfrac{1}{2} b
+/// ```
+///
+/// The direct difference is exact for subnormals, where halving first would round away their
+/// last bit; the halved one can't overflow for finite inputs.
+fn sign_safe_difference<T: RealField + Copy, const N: usize>(
+    minuend: &SVector<T, N>,
+    subtrahend: &SVector<T, N>,
+) -> SVector<T, N> {
+    let difference = minuend - subtrahend;
+    if finite_vector(&difference).is_ok() {
+        difference
+    } else {
+        let half = constant::<T>(0.5);
+        minuend.scale(half) - subtrahend.scale(half)
+    }
+}
+
+/// Adds a time step to a running sum, carrying each addition's rounding error into the next
+/// (Kahan summation).
+///
+/// ```math
+/// y = \Delta t - c, \qquad t' = t + y, \qquad c' = (t' - t) - y
+/// ```
+///
+/// A plain sum $t + \Delta t$ rounds every step to the spacing of floats near $t$: in `f32` at
+/// 1 kHz a one-hour hold ends about 70 s late, and from $t = 2^{15}$ s on, $t + 0.001 = t$, so
+/// the sum stops. The compensated sum stays within a rounding of the exact one, and once the
+/// carried error $c$ reaches a step's worth it is added in.
+///
+/// Returns $(t', c')$.
+fn compensated_sum<T: RealField + Copy>(elapsed: T, time_step: T, rounding_error: T) -> (T, T) {
+    let corrected_step = time_step - rounding_error;
+    let sum = elapsed + corrected_step;
+    (sum, (sum - elapsed) - corrected_step)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Mission, Progress, Sequencer, SwitchingRule, passed_leg_plane};
+    use super::{Mission, Progress, Sequencer, SwitchingRule, compensated_sum, passed_leg_plane};
     use crate::{Guidance, GuidanceError, Waypoint};
     use nalgebra::{SVector, Vector2};
 
@@ -1026,6 +1089,54 @@ mod tests {
         assert!(!passed_leg_plane(&origin, &origin, &along));
         assert!(passed_leg_plane(&along, &origin, &along));
         assert!(!passed_leg_plane(&along, &along, &along));
+        // The smallest subnormals: a leg of one unit in the last place, from 3d to 4d, still has
+        // a plane, and 3d is short of it.
+        let unit = 5e-324_f64;
+        let (start, waypoint) = (SVector::<f64, 1>::new(3.0 * unit), SVector::<f64, 1>::new(4.0 * unit));
+        assert!(!passed_leg_plane(&start, &start, &waypoint));
+        assert!(passed_leg_plane(&waypoint, &start, &waypoint));
+        assert!(passed_leg_plane(&SVector::<f64, 1>::new(5.0 * unit), &start, &waypoint));
+    }
+
+    #[test]
+    fn hold_timer_neither_drifts_nor_stalls_in_f32() {
+        // One hour at 1 kHz: a plain f32 sum ends about 70 s long.
+        let (mut elapsed, mut rounding_error) = (0.0_f32, 0.0_f32);
+        for _ in 0..3_600_000_u32 {
+            (elapsed, rounding_error) = compensated_sum(elapsed, 0.001, rounding_error);
+        }
+        assert!((elapsed - 3600.0).abs() < 0.01, "{elapsed}");
+        // Past 2^15 s a plain sum stops, since 32768 + 0.001 rounds to 32768.
+        let (mut elapsed, mut rounding_error) = (32768.0_f32, 0.0_f32);
+        for _ in 0..10_000_u32 {
+            (elapsed, rounding_error) = compensated_sum(elapsed, 0.001, rounding_error);
+        }
+        assert!((elapsed - 32778.0).abs() < 0.01, "{elapsed}");
+    }
+
+    #[test]
+    fn long_f32_hold_releases_on_time() {
+        let waypoints = [
+            Waypoint::builder(Vector2::new(1.0_f32, 0.0), 0.1)
+                .hold_time(100.0)
+                .build()
+                .unwrap(),
+            Waypoint::new(Vector2::new(2.0, 0.0), 0.1).unwrap(),
+        ];
+        let mission = Mission::<f32, 2, 2>::from_waypoints(&waypoints).unwrap();
+        let mut sequencer = Sequencer::new(mission, SwitchingRule::AcceptanceRadius).unwrap();
+        let at = Vector2::new(1.0, 0.0);
+        assert!(matches!(
+            sequencer.update(&at, 0.001).unwrap(),
+            Progress::Holding { .. }
+        ));
+        let mut steps = 0_u32;
+        while matches!(sequencer.update(&at, 0.001).unwrap(), Progress::Holding { .. }) {
+            steps += 1;
+            assert!(steps < 200_000, "never released");
+        }
+        // Released on the update that brings the hold to 100 s, within a step.
+        assert!((99_999..=100_001).contains(&steps), "{steps}");
     }
 
     #[test]
