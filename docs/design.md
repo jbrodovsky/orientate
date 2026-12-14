@@ -115,7 +115,10 @@ the three crates are meant to feel like one stack.
     update makes every switch it can, so waypoints reached together are passed together.
     `abort` holds a given configuration until `reset`. There is no pause or resume, which is
     mission logic (README non-goals). A rest-to-rest segment per leg stops at every waypoint;
-    passing through waypoints is what via points are for.
+    passing through waypoints is what via points are for. With the `serde` feature a `Mission`
+    is a sequence of waypoints, read like a `Trajectory` (decision 20): each waypoint through
+    its builder, then pushed, so an uploaded mission is checked and fits its capacity.
+    `SwitchingRule` serializes too, as configuration that travels with a mission.
 
 ## Public dependencies (#28)
 

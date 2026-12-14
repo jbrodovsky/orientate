@@ -5,7 +5,7 @@
 #![cfg(feature = "serde")]
 
 use nalgebra::{SVector, Vector2, Vector3};
-use orientate::{Setpoint, Trajectory, TrajectoryPoint, Waypoint};
+use orientate::{Mission, Setpoint, SwitchingRule, Trajectory, TrajectoryPoint, Waypoint};
 use proptest::prelude::*;
 
 /// Finite 3-vectors over a wide range.
@@ -115,6 +115,58 @@ fn trajectory_read_off_a_link_is_checked() {
 }
 
 #[test]
+fn mission_is_a_sequence_of_waypoints_and_round_trips() {
+    let mission = Mission::<f64, 2, 4>::from_waypoints(&[
+        Waypoint::builder(Vector2::new(10.0, 0.0), 0.5)
+            .hold_time(2.0)
+            .build()
+            .unwrap(),
+        Waypoint::new(Vector2::new(10.0, 10.0), 0.5).unwrap(),
+    ])
+    .unwrap();
+    let json = serde_json::to_string(&mission).unwrap();
+    assert!(json.starts_with(r#"[{"configuration":[10.0,0.0],"#), "{json}");
+    assert_eq!(serde_json::from_str::<Mission<f64, 2, 4>>(&json).unwrap(), mission);
+    assert_eq!(serde_json::to_string(&Mission::<f64, 2, 4>::new()).unwrap(), "[]");
+
+    assert_eq!(
+        serde_json::to_string(&SwitchingRule::AcceptanceRadiusOrLegPlane).unwrap(),
+        r#""AcceptanceRadiusOrLegPlane""#
+    );
+    assert_eq!(
+        serde_json::from_str::<SwitchingRule>(r#""AcceptanceRadius""#).unwrap(),
+        SwitchingRule::AcceptanceRadius
+    );
+    assert!(serde_json::from_str::<SwitchingRule>(r#""Nearest""#).is_err());
+}
+
+#[test]
+fn mission_read_off_a_link_is_checked() {
+    // Every waypoint is checked through its builder.
+    let bad_radius =
+        r#"[{"configuration":[0.0,0.0],"acceptance_radius":1.0},{"configuration":[1.0,0.0],"acceptance_radius":0.0}]"#;
+    let error = serde_json::from_str::<Mission<f64, 2, 4>>(bad_radius).unwrap_err();
+    assert!(
+        error.to_string().contains("parameter is outside its valid range"),
+        "{error}"
+    );
+    let misspelled = r#"[{"configuration":[0.0,0.0],"acceptance_radius":1.0,"hold_tme":5.0}]"#;
+    let error = serde_json::from_str::<Mission<f64, 2, 4>>(misspelled).unwrap_err();
+    assert!(error.to_string().contains("unknown field `hold_tme`"), "{error}");
+
+    // The capacity is checked, and the error names the waypoint that didn't fit.
+    let waypoint = Waypoint::new(Vector2::new(1.0, 2.0), 0.1).unwrap();
+    let too_many = serde_json::to_string(&[waypoint; 3]).unwrap();
+    let error = serde_json::from_str::<Mission<f64, 2, 2>>(&too_many).unwrap_err();
+    assert!(
+        error.to_string().starts_with("waypoint 2: capacity of 2 exceeded"),
+        "{error}"
+    );
+
+    assert!(serde_json::from_str::<Mission<f64, 2, 2>>(r#"{"configuration":[0.0,0.0]}"#).is_err());
+}
+
+#[test]
 fn works_in_f32() {
     let waypoint = Waypoint::new(SVector::<f32, 6>::repeat(0.25), 0.01).unwrap();
     let json = serde_json::to_string(&waypoint).unwrap();
@@ -136,5 +188,25 @@ proptest! {
         }
         let json = serde_json::to_string(&trajectory).unwrap();
         prop_assert_eq!(serde_json::from_str::<Trajectory<f64, 3, 8>>(&json).unwrap(), trajectory);
+    }
+
+    /// Any mission reads back bit for bit, optional fields included.
+    #[test]
+    fn any_mission_round_trips(
+        waypoints in proptest::collection::vec(
+            (finite_vector(), 1.0e-6..1.0e3_f64, proptest::option::of(1.0e-6..1.0e3_f64), 0.0..1.0e3_f64),
+            0..8,
+        ),
+    ) {
+        let mut mission = Mission::<f64, 3, 8>::new();
+        for (configuration, radius, speed, hold_time) in waypoints {
+            let mut builder = Waypoint::builder(configuration, radius).hold_time(hold_time);
+            if let Some(speed) = speed {
+                builder = builder.speed(speed);
+            }
+            mission.push(builder.build().unwrap()).unwrap();
+        }
+        let json = serde_json::to_string(&mission).unwrap();
+        prop_assert_eq!(serde_json::from_str::<Mission<f64, 3, 8>>(&json).unwrap(), mission);
     }
 }

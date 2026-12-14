@@ -72,7 +72,9 @@ use crate::{Guidance, GuidanceError, Waypoint};
 ///
 /// # Invariant
 ///
-/// $n \le$ `CAP` waypoints.
+/// $n \le$ `CAP` waypoints. With the `serde` feature a mission is a sequence of waypoints;
+/// deserializing checks each waypoint and pushes it through [`Mission::push`], so the invariant
+/// holds for a mission uploaded over a link too, and nothing is allocated.
 ///
 /// # Examples
 ///
@@ -276,6 +278,57 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Mission<T, N, CAP> {
     }
 }
 
+/// Writes the stored waypoints as a sequence.
+#[cfg(feature = "serde")]
+impl<T, const N: usize, const CAP: usize> serde::Serialize for Mission<T, N, CAP>
+where
+    T: RealField + Copy + serde::Serialize,
+{
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.waypoints().serialize(serializer)
+    }
+}
+
+/// Reads a sequence of waypoints, pushing each one so the capacity is checked.
+#[cfg(feature = "serde")]
+impl<'de, T, const N: usize, const CAP: usize> serde::Deserialize<'de> for Mission<T, N, CAP>
+where
+    T: RealField + Copy + serde::Deserialize<'de>,
+{
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_seq(MissionVisitor(core::marker::PhantomData))
+    }
+}
+
+/// Builds a [`Mission`] from a serialized sequence without allocating.
+#[cfg(feature = "serde")]
+#[derive(Debug)]
+struct MissionVisitor<T, const N: usize, const CAP: usize>(core::marker::PhantomData<T>);
+
+#[cfg(feature = "serde")]
+impl<'de, T, const N: usize, const CAP: usize> serde::de::Visitor<'de> for MissionVisitor<T, N, CAP>
+where
+    T: RealField + Copy + serde::Deserialize<'de>,
+{
+    type Value = Mission<T, N, CAP>;
+
+    fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(formatter, "at most {CAP} waypoints")
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut waypoints: A) -> Result<Self::Value, A::Error> {
+        let mut mission = Mission::new();
+        // Each waypoint checks itself as it is read; the push checks the capacity.
+        while let Some(waypoint) = waypoints.next_element()? {
+            let index = mission.len();
+            mission
+                .push(waypoint)
+                .map_err(|error| serde::de::Error::custom(format_args!("waypoint {index}: {error}")))?;
+        }
+        Ok(mission)
+    }
+}
+
 /// When a [`Sequencer`] counts a waypoint as reached.
 ///
 /// An arm stopping at each waypoint wants the radius alone, so nothing counts as reached until
@@ -307,6 +360,7 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Mission<T, N, CAP> {
 /// # Ok::<(), GuidanceError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SwitchingRule {
     /// Reached inside the acceptance radius, $\lVert q - q_i \rVert \le R_i$.
     AcceptanceRadius,

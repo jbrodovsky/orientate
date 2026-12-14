@@ -119,7 +119,7 @@ docs/            user guide (MkDocs); docs/design.md records design decisions
 | Flag      | Default | Enables                                                  |
 | --------- | ------- | -------------------------------------------------------- |
 | `std`     | on      | `std` support and the platform's float math              |
-| `serde`   | off     | `Serialize` and `Deserialize` for `Waypoint`, `Trajectory`, `TrajectoryPoint` and `Setpoint`, without `std` |
+| `serde`   | off     | `Serialize` and `Deserialize` for `Waypoint`, `Trajectory`, `TrajectoryPoint`, `Setpoint`, `Mission` and `SwitchingRule`, without `std` |
 
 Without `std`, float math comes from `libm`, always on. There is deliberately no `alloc` feature.
 With `serde`, validated types are checked as they are read, exactly as their constructors check

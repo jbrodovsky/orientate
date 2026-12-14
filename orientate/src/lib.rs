@@ -31,11 +31,11 @@
 //! - `std` (default): the platform's float math. Without it the crate is `no_std` and uses
 //!   `libm`.
 //! - `serde`: `Serialize` and `Deserialize` for [`Waypoint`], [`Trajectory`],
-//!   [`TrajectoryPoint`] and [`Setpoint`], with or without `std`. A waypoint or trajectory is
-//!   checked as it is read, exactly as its constructor checks it, so data off a link can't break
-//!   an invariant. An unknown field is an error, so a misspelled optional field can't
-//!   silently take its default. With `serde_json`, turn on its `float_roundtrip` feature to read
-//!   floats back bit for bit.
+//!   [`TrajectoryPoint`], [`Setpoint`], [`Mission`] and [`SwitchingRule`], with or without
+//!   `std`. A waypoint, trajectory or mission is checked as it is read, exactly as its
+//!   constructor checks it, so data off a link can't break an invariant. An unknown field is an
+//!   error, so a misspelled optional field can't silently take its default. With `serde_json`,
+//!   turn on its `float_roundtrip` feature to read floats back bit for bit.
 //!
 //! # Examples
 //!
