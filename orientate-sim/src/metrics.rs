@@ -2,7 +2,9 @@
 //!
 //! [`TrackingMetrics`] measures how far the plant is from the reference. [`LimitMetrics`]
 //! counts the samples that break per-axis [`AxisLimits`], such as an arm's joint limits, and by
-//! how far: it judges a reference as readily as the plant that follows it.
+//! how far: it judges a reference as readily as the plant that follows it. For vehicles,
+//! [`CrossTrackMetrics`] measures how far a vehicle is off its path and [`WaypointTimes`] when it
+//! reached each waypoint of a mission.
 //!
 //! # Examples
 //!
@@ -24,7 +26,7 @@
 //! ```
 
 use nalgebra::{ComplexField, RealField, SVector};
-use orientate::{GuidanceError, Setpoint};
+use orientate::{GuidanceError, Progress, Setpoint};
 
 /// Running tracking-error statistics: RMS and maximum of $\lVert q_d - q \rVert$.
 ///
@@ -651,11 +653,345 @@ fn magnitude_excess<T: RealField + Copy, const N: usize>(values: &SVector<T, N>,
         .fold(T::zero(), |worst, (value, bound)| worst.max(value.abs() - *bound))
 }
 
+/// Running cross-track statistics for a vehicle on a path: RMS, maximum and latest error.
+///
+/// ```math
+/// e_{\text{rms}} = \sqrt{ \frac{1}{K} \sum_{k=1}^{K} e_k^2 },
+/// \qquad
+/// |e|_{\max} = \max_k |e_k|
+/// ```
+///
+/// with $e_k$ the signed cross-track error, as
+/// [`PathState::cross_track_error`](orientate::vehicle::path::PathState::cross_track_error)
+/// gives it.
+///
+/// # Examples
+///
+/// ```
+/// use orientate::GuidanceError;
+/// use orientate_sim::metrics::CrossTrackMetrics;
+///
+/// let mut metrics = CrossTrackMetrics::new();
+/// metrics.record(-3.0)?;
+/// metrics.record(1.0)?;
+/// assert_eq!(metrics.max_error(), Some(3.0));
+/// assert_eq!(metrics.last_error(), Some(1.0));
+/// assert_eq!(metrics.rms_error(), Some(5.0_f64.sqrt()));
+/// # Ok::<(), GuidanceError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CrossTrackMetrics<T: RealField + Copy> {
+    sum_of_squares: T,
+    max_error: T,
+    last_error: T,
+    samples: u32,
+}
+
+impl<T: RealField + Copy> Default for CrossTrackMetrics<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T: RealField + Copy> CrossTrackMetrics<T> {
+    /// Creates empty metrics.
+    ///
+    /// # Returns
+    ///
+    /// Metrics with no samples.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate_sim::metrics::CrossTrackMetrics;
+    ///
+    /// assert_eq!(CrossTrackMetrics::<f64>::new().max_error(), None);
+    /// ```
+    pub fn new() -> Self {
+        Self {
+            sum_of_squares: T::zero(),
+            max_error: T::zero(),
+            last_error: T::zero(),
+            samples: 0,
+        }
+    }
+
+    /// Records one sample of the cross-track error.
+    ///
+    /// ```math
+    /// \textstyle\sum e^2 \leftarrow \sum e^2 + e_k^2, \qquad
+    /// |e|_{\max} \leftarrow \max(|e|_{\max}, |e_k|)
+    /// ```
+    ///
+    /// # Arguments
+    ///
+    /// * `cross_track_error` - The signed cross-track error $e_k$.
+    ///
+    /// # Returns
+    ///
+    /// `Ok(())` once the sample is recorded.
+    ///
+    /// # Errors
+    ///
+    /// [`GuidanceError::NonFinite`] if $e_k$ is a NaN or $\pm\infty$, or if the running sum of
+    /// squares overflows; the metrics are unchanged.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate::GuidanceError;
+    /// use orientate_sim::metrics::CrossTrackMetrics;
+    ///
+    /// let mut metrics = CrossTrackMetrics::new();
+    /// assert_eq!(metrics.record(f64::NAN), Err(GuidanceError::NonFinite));
+    /// assert_eq!(metrics.samples(), 0);
+    /// ```
+    pub fn record(&mut self, cross_track_error: T) -> Result<(), GuidanceError> {
+        let sum_of_squares = self.sum_of_squares + cross_track_error * cross_track_error;
+        if !cross_track_error.is_finite() || !sum_of_squares.is_finite() {
+            return Err(GuidanceError::NonFinite);
+        }
+        self.sum_of_squares = sum_of_squares;
+        self.max_error = self.max_error.max(cross_track_error.abs());
+        self.last_error = cross_track_error;
+        self.samples = self.samples.saturating_add(1);
+        Ok(())
+    }
+
+    /// The number of recorded samples.
+    ///
+    /// # Returns
+    ///
+    /// The sample count $K$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate_sim::metrics::CrossTrackMetrics;
+    ///
+    /// assert_eq!(CrossTrackMetrics::<f32>::new().samples(), 0);
+    /// ```
+    pub const fn samples(&self) -> u32 {
+        self.samples
+    }
+
+    /// The root-mean-square cross-track error.
+    ///
+    /// # Returns
+    ///
+    /// $e_{\text{rms}}$, or `None` before the first sample.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate::GuidanceError;
+    /// use orientate_sim::metrics::CrossTrackMetrics;
+    ///
+    /// let mut metrics = CrossTrackMetrics::new();
+    /// metrics.record(-2.0)?;
+    /// assert_eq!(metrics.rms_error(), Some(2.0));
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub fn rms_error(&self) -> Option<T> {
+        let samples = T::from_u32(self.samples).filter(|count| *count > T::zero())?;
+        Some((self.sum_of_squares / samples).sqrt())
+    }
+
+    /// The largest cross-track error seen, either side of the path.
+    ///
+    /// # Returns
+    ///
+    /// $|e|_{\max}$, or `None` before the first sample.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate::GuidanceError;
+    /// use orientate_sim::metrics::CrossTrackMetrics;
+    ///
+    /// let mut metrics = CrossTrackMetrics::new();
+    /// metrics.record(-4.0)?;
+    /// metrics.record(2.0)?;
+    /// assert_eq!(metrics.max_error(), Some(4.0));
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub fn max_error(&self) -> Option<T> {
+        (self.samples > 0).then_some(self.max_error)
+    }
+
+    /// The latest cross-track error, with its sign.
+    ///
+    /// # Returns
+    ///
+    /// The last $e_k$ recorded, or `None` before the first sample.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate::GuidanceError;
+    /// use orientate_sim::metrics::CrossTrackMetrics;
+    ///
+    /// let mut metrics = CrossTrackMetrics::new();
+    /// metrics.record(-0.5)?;
+    /// assert_eq!(metrics.last_error(), Some(-0.5));
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub fn last_error(&self) -> Option<T> {
+        (self.samples > 0).then_some(self.last_error)
+    }
+}
+
+/// The time at which each waypoint of a mission was first reached.
+///
+/// It reads a [`Sequencer`](orientate::Sequencer)'s [`Progress`] after each update: waypoints
+/// before the leg being moved along have been reached, a held waypoint has been reached, and a
+/// complete mission has reached them all. Waypoints passed in the same update share its time.
+/// An aborted mission reaches nothing more.
+///
+/// # Examples
+///
+/// ```
+/// use nalgebra::Vector1;
+/// use orientate::{Guidance, GuidanceError, Mission, Sequencer, SwitchingRule, Waypoint};
+/// use orientate_sim::metrics::WaypointTimes;
+///
+/// let mission = Mission::<f64, 1, 4>::from_waypoints(&[
+///     Waypoint::new(Vector1::new(1.0), 0.1)?,
+///     Waypoint::new(Vector1::new(2.0), 0.1)?,
+/// ])?;
+/// let mut sequencer = Sequencer::new(mission, SwitchingRule::AcceptanceRadius)?;
+/// let mut times = WaypointTimes::new(mission.len());
+/// for (time, position) in [(0.0, 0.0), (1.0, 0.5), (2.0, 1.0), (3.0, 1.5), (4.0, 2.0)] {
+///     times.record(time, &sequencer.update(&Vector1::new(position), 1.0)?)?;
+/// }
+/// assert_eq!(times.times(), &[2.0, 4.0]);
+/// assert!(times.is_complete());
+/// # Ok::<(), GuidanceError>(())
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaypointTimes<T: RealField + Copy> {
+    waypoint_count: usize,
+    times: Vec<T>,
+}
+
+impl<T: RealField + Copy> WaypointTimes<T> {
+    /// Creates a record for a mission with nothing reached yet.
+    ///
+    /// # Arguments
+    ///
+    /// * `waypoint_count` - The number of waypoints in the mission.
+    ///
+    /// # Returns
+    ///
+    /// The record, empty.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate_sim::metrics::WaypointTimes;
+    ///
+    /// assert_eq!(WaypointTimes::<f64>::new(3).times().len(), 0);
+    /// ```
+    pub fn new(waypoint_count: usize) -> Self {
+        Self {
+            waypoint_count,
+            times: Vec::with_capacity(waypoint_count),
+        }
+    }
+
+    /// Records the progress after one update.
+    ///
+    /// # Arguments
+    ///
+    /// * `time` - The time of the update, in seconds.
+    /// * `progress` - The sequencer's progress after it.
+    ///
+    /// # Returns
+    ///
+    /// `Ok(())` once every waypoint newly reached has its time.
+    ///
+    /// # Errors
+    ///
+    /// [`GuidanceError::NonFinite`] if `time` is a NaN or $\pm\infty$; the record is unchanged.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector2;
+    /// use orientate::{GuidanceError, Progress, Waypoint};
+    /// use orientate_sim::metrics::WaypointTimes;
+    ///
+    /// let mut times = WaypointTimes::new(4);
+    /// let waypoint = Waypoint::new(Vector2::new(5.0, 0.0), 1.0)?;
+    /// // Moving toward waypoint 2: waypoints 0 and 1 are behind.
+    /// times.record(7.5, &Progress::Moving { index: 2, start: Vector2::zeros(), waypoint })?;
+    /// assert_eq!(times.times(), &[7.5, 7.5]);
+    /// assert_eq!(times.record(f64::NAN, &Progress::Complete { waypoint }), Err(GuidanceError::NonFinite));
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub fn record<const N: usize>(&mut self, time: T, progress: &Progress<T, N>) -> Result<(), GuidanceError> {
+        if !time.is_finite() {
+            return Err(GuidanceError::NonFinite);
+        }
+        let reached = match progress {
+            Progress::Moving { index, .. } => *index,
+            Progress::Holding { index, .. } => index.saturating_add(1),
+            Progress::Complete { .. } => self.waypoint_count,
+            Progress::Aborted { .. } => self.times.len(),
+        };
+        while self.times.len() < reached.min(self.waypoint_count) {
+            self.times.push(time);
+        }
+        Ok(())
+    }
+
+    /// The times at which the waypoints reached so far were first reached.
+    ///
+    /// # Returns
+    ///
+    /// One time per waypoint reached, in mission order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector1;
+    /// use orientate::{GuidanceError, Progress, Waypoint};
+    /// use orientate_sim::metrics::WaypointTimes;
+    ///
+    /// let mut times = WaypointTimes::new(2);
+    /// let waypoint = Waypoint::new(Vector1::new(1.0), 0.5)?;
+    /// times.record(3.0, &Progress::Holding { index: 0, waypoint, elapsed: 0.0 })?;
+    /// assert_eq!(times.times(), &[3.0]);
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub fn times(&self) -> &[T] {
+        &self.times
+    }
+
+    /// Whether every waypoint has been reached.
+    ///
+    /// # Returns
+    ///
+    /// `true` once each waypoint has a time.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate_sim::metrics::WaypointTimes;
+    ///
+    /// assert!(WaypointTimes::<f64>::new(0).is_complete());
+    /// assert!(!WaypointTimes::<f64>::new(1).is_complete());
+    /// ```
+    pub const fn is_complete(&self) -> bool {
+        self.times.len() == self.waypoint_count
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{AxisLimits, LimitMetrics, TrackingMetrics};
+    use super::{AxisLimits, CrossTrackMetrics, LimitMetrics, TrackingMetrics, WaypointTimes};
     use nalgebra::{Vector1, Vector2};
-    use orientate::{GuidanceError, Setpoint};
+    use orientate::{GuidanceError, Progress, Setpoint, Waypoint};
 
     #[test]
     fn overflow_is_refused_and_leaves_metrics_unchanged() {
@@ -781,5 +1117,90 @@ mod tests {
         }
         let point = AxisLimits::new(one, one, one, one).unwrap();
         assert_eq!(point.lower(), point.upper());
+    }
+
+    #[test]
+    fn cross_track_metrics_refuse_overflow_and_keep_the_sign() {
+        let mut metrics = CrossTrackMetrics::new();
+        metrics.record(1e154).unwrap();
+        let before = metrics;
+        assert_eq!(metrics.record(1e154), Err(GuidanceError::NonFinite));
+        assert_eq!(metrics.record(f64::INFINITY), Err(GuidanceError::NonFinite));
+        assert_eq!(metrics, before);
+        let mut signed = CrossTrackMetrics::default();
+        signed.record(2.0).unwrap();
+        signed.record(-1.0).unwrap();
+        assert_eq!(
+            (signed.samples(), signed.max_error(), signed.last_error()),
+            (2, Some(2.0), Some(-1.0))
+        );
+        assert_eq!(CrossTrackMetrics::<f64>::new().rms_error(), None);
+        assert_eq!(CrossTrackMetrics::<f64>::new().last_error(), None);
+    }
+
+    #[test]
+    fn waypoint_times_fill_in_order_and_ignore_aborts() {
+        let waypoint = Waypoint::new(Vector2::new(1.0, 1.0), 0.5).unwrap();
+        let mut times = WaypointTimes::new(3);
+        times
+            .record(
+                1.0,
+                &Progress::Moving {
+                    index: 0,
+                    start: Vector2::zeros(),
+                    waypoint,
+                },
+            )
+            .unwrap();
+        assert_eq!(times.times().len(), 0);
+        times
+            .record(
+                2.0,
+                &Progress::Holding {
+                    index: 0,
+                    waypoint,
+                    elapsed: 0.0,
+                },
+            )
+            .unwrap();
+        // A sequencer restarted from leg 0 doesn't unreach anything.
+        times
+            .record(
+                3.0,
+                &Progress::Moving {
+                    index: 0,
+                    start: Vector2::zeros(),
+                    waypoint,
+                },
+            )
+            .unwrap();
+        times
+            .record(
+                4.0,
+                &Progress::Aborted {
+                    configuration: Vector2::zeros(),
+                },
+            )
+            .unwrap();
+        assert_eq!(times.times(), &[2.0]);
+        // An index past the mission is capped at its length.
+        times
+            .record(
+                5.0,
+                &Progress::Holding {
+                    index: 9,
+                    waypoint,
+                    elapsed: 0.0,
+                },
+            )
+            .unwrap();
+        assert_eq!(times.times(), &[2.0, 5.0, 5.0]);
+        assert!(times.is_complete());
+        let before = times.clone();
+        assert_eq!(
+            times.record(f64::INFINITY, &Progress::Complete { waypoint }),
+            Err(GuidanceError::NonFinite)
+        );
+        assert_eq!(times, before);
     }
 }

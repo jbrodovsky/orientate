@@ -21,7 +21,13 @@ minor version bump (0.x) may contain breaking changes.
 - `vehicle::path::Loiter`, with `LoiterLimit` and `LoiterProgress`: circling an orbit for a time
   or a number of turns (#14).
 - `Sequencer::end_hold`, which ends a hold early, such as when a loiter has done its turns.
-- docs/design.md decisions 24 and 25: vehicle laws on plain vectors, and loiter.
+- `orientate-sim` (unpublished): `vehicle::Unicycle`, `HeadingAutopilot`, and the `Drift`
+  trait with `ConstantDrift` and `GustingDrift` (#8, #15), and `metrics::CrossTrackMetrics` and
+  `WaypointTimes` (#8). Closed-loop tests check LOS against its closed-form convergence, ILOS
+  against a constant current and gusts, every law on lines and orbits, and a mission with a
+  loiter for turns.
+- docs/design.md decisions 24 to 26: vehicle laws on plain vectors, loiter, and the vehicle
+  simulation.
 
 ### Changed
 

@@ -177,6 +177,16 @@ the three crates are meant to feel like one stack.
     method is generic, for any hold that ends on something the sequencer can't see. Loiter
     radius and direction stay with the caller rather than in `Waypoint`, which knows nothing of
     vehicles (decision 9).
+26. **Vehicle simulation (#8, #15).** `orientate-sim` gains a kinematic unicycle: a constant
+    speed through the medium and a limited turn rate, integrated exactly for a turn rate and
+    drift held over the step. A `HeadingAutopilot` steers its heading, not its course over the
+    ground, onto the commanded course, so a crosswind or current makes it crab, as a vehicle
+    with a compass but no ground-track feedback does. That is the case ILOS exists for: the
+    closed-loop tests show LOS settling off a line by $\Delta w / \sqrt{U^2 - w^2}$ where ILOS
+    settles on it. Wind and current are a `Drift`, a velocity uniform in space and given as a
+    function of time: `ConstantDrift`, and `GustingDrift` with repeating $1 - \cos$ gusts,
+    deterministic so a test repeats. `CrossTrackMetrics` and `WaypointTimes` measure path
+    following and missions. There are no named vehicle models (decision 24).
 
 ## Public dependencies (#28)
 
