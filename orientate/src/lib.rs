@@ -22,7 +22,7 @@
 //!   the guidance law that plays one back
 //! - [`mission`]: [`Mission`], a fixed-capacity list of waypoints, and [`Sequencer`], the law
 //!   that walks it leg by leg
-//! - [`vehicle`]: vehicle path following and homing (v0.3 and v0.4, planned)
+//! - [`vehicle`]: vehicle path following and loiter, and homing (v0.4, planned)
 //! - [`error`]: [`GuidanceError`], returned by every fallible call
 //!
 //! The scalar is generic, `T: RealField + Copy`, so `f32` and `f64` share one implementation.

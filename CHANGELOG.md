@@ -8,6 +8,11 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
+Vehicle path following on plain vectors: LOS, ILOS, pure pursuit and vector field on lines and
+orbits, loiter, and a unicycle sim with wind and current drift.
+
 ### Added
 
 - `vehicle::VehicleState`, a position and ground velocity in the caller's frame, and
@@ -110,6 +115,7 @@ Published to crates.io and tagged on GitHub.
 - Community files: CONTRIBUTING, CITATION, CODE_OF_CONDUCT, SECURITY, and issue and pull
   request templates.
 
-[Unreleased]: https://github.com/jbrodovsky/orientate/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/jbrodovsky/orientate/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/jbrodovsky/orientate/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jbrodovsky/orientate/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jbrodovsky/orientate/releases/tag/v0.1.0
