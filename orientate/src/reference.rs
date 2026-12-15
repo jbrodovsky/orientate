@@ -66,13 +66,13 @@ use crate::{Guidance, GuidanceError};
 ///
 /// impl Reference for Ramp {
 ///     type Scalar = f64;
-///     type Setpoint = Setpoint<f64, 1>;
+///     type Setpoint = Setpoint<Vector1<f64>>;
 ///
 ///     fn duration(&self) -> f64 {
 ///         self.duration
 ///     }
 ///
-///     fn sample(&self, time: f64) -> Result<Setpoint<f64, 1>, GuidanceError> {
+///     fn sample(&self, time: f64) -> Result<Setpoint<Vector1<f64>>, GuidanceError> {
 ///         if !time.is_finite() {
 ///             return Err(GuidanceError::NonFinite);
 ///         }
@@ -340,9 +340,9 @@ pub(crate) fn compensated_sum<T: RealField + Copy>(elapsed: T, time_step: T, rou
 mod tests {
     use super::{Reference, Sampler, compensated_sum};
     use crate::{Guidance, GuidanceError, LinearSegment, Setpoint};
-    use nalgebra::{Vector1, Vector2};
+    use nalgebra::{SVector, Vector1, Vector2};
 
-    fn segment() -> LinearSegment<f64, 2, crate::time_scaling::MinimumJerk<f64>> {
+    fn segment() -> LinearSegment<SVector<f64, 2>, crate::time_scaling::MinimumJerk<f64>> {
         LinearSegment::minimum_jerk(Vector2::new(1.0, 2.0), Vector2::new(3.0, -2.0), 1.0).unwrap()
     }
 

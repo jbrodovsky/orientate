@@ -5,7 +5,7 @@
 //! and the arm are checked against the joint limits: a move planned within them stays within
 //! them, and one that isn't is flagged by exactly how far it goes over.
 
-use nalgebra::Vector2;
+use nalgebra::{SVector, Vector2};
 use orientate::{Guidance, GuidanceError, LinearSegment, Reference, Sampler, Setpoint};
 use orientate_sim::arm::TwoLinkArm;
 use orientate_sim::metrics::{AxisLimits, LimitMetrics, TrackingMetrics};
@@ -44,7 +44,7 @@ struct Run {
 /// Plays `reference` to a PD tracker with feedforward on the arm's joints for `steps` steps.
 fn run<R>(reference: R, arm: &mut TwoLinkArm<f64>, steps: u32) -> Result<Run, GuidanceError>
 where
-    R: Reference<Scalar = f64, Setpoint = Setpoint<f64, 2>>,
+    R: Reference<Scalar = f64, Setpoint = Setpoint<SVector<f64, 2>>>,
 {
     let (position_gain, velocity_gain) = (25.0, 10.0);
     let mut sampler = Sampler::new(reference);

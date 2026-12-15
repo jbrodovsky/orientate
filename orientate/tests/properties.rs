@@ -16,8 +16,8 @@ use orientate::vehicle::path::{
 };
 use orientate::vehicle::{Turn, VehicleState};
 use orientate::{
-    Guidance, GuidanceError, Interpolation, LinearSegment, Mission, OrientationSetpoint, Progress, Reference, Sampler,
-    Sequencer, Setpoint, SlerpSegment, SwitchingRule, Trajectory, TrajectoryPoint, ViaPoints, Waypoint,
+    Guidance, GuidanceError, Interpolation, LinearSegment, Mission, Progress, Reference, Sampler, Sequencer, Setpoint,
+    SwitchingRule, Trajectory, TrajectoryPoint, ViaPoints, Waypoint,
 };
 use proptest::prelude::*;
 
@@ -29,6 +29,36 @@ fn any_orientation() -> impl Strategy<Value = UnitQuaternion<f64>> {
             coords.iter().map(|coord| coord * coord).sum::<f64>() > 1e-6
         })
         .prop_map(|[w, i, j, k]| UnitQuaternion::from_quaternion(Quaternion::new(w, i, j, k)))
+}
+
+/// Quaternions as they might arrive from outside: unit ones, ones off unit length (zero,
+/// subnormal, huge), and ones with non-finite coordinates, wrapped without normalizing.
+fn any_quaternion() -> impl Strategy<Value = UnitQuaternion<f64>> {
+    prop_oneof![
+        3 => any_orientation(),
+        1 => proptest::array::uniform4(any_scalar())
+            .prop_map(|[w, i, j, k]| UnitQuaternion::new_unchecked(Quaternion::new(w, i, j, k))),
+        1 => (any_orientation(), prop_oneof![Just(0.0), Just(5e-324), Just(1.0 + 1e-6), Just(1e300)])
+            .prop_map(|(orientation, scale)| UnitQuaternion::new_unchecked(Quaternion::from_vector(orientation.coords.scale(scale)))),
+    ]
+}
+
+/// Whether a quaternion is finite and unit length to within the crate's tolerance,
+/// $\left| \lVert q \rVert - 1 \right| \le \sqrt{\epsilon}$.
+fn is_rotation(orientation: &UnitQuaternion<f64>) -> bool {
+    orientation.coords.iter().all(|coord| coord.is_finite())
+        && (orientation.coords.norm() - 1.0).abs() <= f64::EPSILON.sqrt()
+}
+
+/// Rotations from the identity to a half turn, including subnormal and zero angles.
+fn any_rotation_vector() -> impl Strategy<Value = nalgebra::Vector3<f64>> {
+    (
+        proptest::array::uniform3(-1.0..1.0_f64).prop_filter("a direction", |axis| {
+            axis.iter().map(|coord| coord * coord).sum::<f64>() > 1e-6
+        }),
+        prop_oneof![3 => 0.0..PI, 1 => Just(0.0), 1 => Just(5e-324), 1 => Just(1e-300), 1 => Just(PI)],
+    )
+        .prop_map(|(axis, angle)| nalgebra::Vector3::from(axis).normalize() * angle)
 }
 
 /// Relative slack for limits, which hold to within rounding.
@@ -60,7 +90,7 @@ fn check_time_scaling(scaling: &impl TimeScaling<Scalar = f64>, time: f64, fract
 /// Checks a built segment: exact boundaries, and finite samples at `time` and at `fraction` of
 /// the way through, within the per-axis limits if any were given.
 fn check_segment<S: TimeScaling<Scalar = f64>>(
-    segment: &LinearSegment<f64, 3, S>,
+    segment: &LinearSegment<SVector<f64, 3>, S>,
     limits: Option<(&SVector<f64, 3>, &SVector<f64, 3>)>,
     time: f64,
     fraction: f64,
@@ -99,7 +129,7 @@ fn check_segment<S: TimeScaling<Scalar = f64>>(
 fn reached_by_rule(
     configuration: &SVector<f64, 3>,
     start: &SVector<f64, 3>,
-    waypoint: &Waypoint<f64, 3>,
+    waypoint: &Waypoint<SVector<f64, 3>>,
     leg_plane: bool,
 ) -> Option<bool> {
     let margin = 1e-9;
@@ -133,7 +163,7 @@ fn reached_by_rule(
 
 /// How many waypoints a sequencer has reached, and how many it has left behind (reached, and
 /// held for their hold time).
-const fn reached_and_left(progress: Option<Progress<f64, 3>>, count: usize) -> (usize, usize) {
+const fn reached_and_left(progress: Option<Progress<SVector<f64, 3>>>, count: usize) -> (usize, usize) {
     match progress {
         None => (0, 0),
         Some(Progress::Moving { index, .. }) => (index, index),
@@ -169,7 +199,7 @@ proptest! {
             0..40,
         ),
     ) {
-        let waypoints: Vec<Waypoint<f64, 3>> = mission
+        let waypoints: Vec<Waypoint<SVector<f64, 3>>> = mission
             .into_iter()
             .map(|(configuration, radius, hold_time)| {
                 Waypoint::builder(configuration, radius).hold_time(hold_time).build().unwrap()
@@ -181,7 +211,7 @@ proptest! {
         } else {
             SwitchingRule::AcceptanceRadius
         };
-        let mission = Mission::<f64, 3, 8>::from_waypoints(&waypoints).unwrap();
+        let mission = Mission::<SVector<f64, 3>, 8>::from_waypoints(&waypoints).unwrap();
         let mut sequencer = Sequencer::new(mission, rule).unwrap();
         let mut first_configuration = None;
         let mut clock = 0.0;
@@ -299,7 +329,7 @@ proptest! {
     fn trajectory_keeps_its_invariant(
         pushes in proptest::collection::vec((any_scalar(), any_vector::<2>()), 0..24),
     ) {
-        let mut trajectory = Trajectory::<f64, 2, 8>::new();
+        let mut trajectory = Trajectory::<SVector<f64, 2>, 8>::new();
         for (time, position) in pushes {
             let point = TrajectoryPoint::new(time, Setpoint::hold(position));
             let (_, contract_held) =
@@ -411,19 +441,19 @@ proptest! {
         time in any_scalar(),
         fraction in 0.0..1.0_f64,
     ) {
-        let segment = SlerpSegment::minimum_jerk(start, goal, duration).unwrap();
+        let segment = LinearSegment::minimum_jerk(start, goal, duration).unwrap();
         let angle = start.angle_to(&goal);
-        prop_assert!((segment.rotation().norm() - angle).abs() < 1e-12);
-        prop_assert_eq!(segment.sample(0.0).unwrap(), OrientationSetpoint::hold(start));
-        let end = segment.sample(duration).unwrap().orientation;
+        prop_assert!((segment.displacement().norm() - angle).abs() < 1e-12);
+        prop_assert_eq!(segment.sample(0.0).unwrap(), Setpoint::hold(start));
+        let end = segment.sample(duration).unwrap().position;
         prop_assert!(end.coords == goal.coords || end.coords == -goal.coords);
         for time in [time, duration * fraction] {
             match segment.sample(time) {
                 Ok(setpoint) => {
                     prop_assert!(setpoint.is_finite());
                     let path_parameter = segment.scaling().sample(time).unwrap().value;
-                    prop_assert!((setpoint.orientation.angle_to(&start) - path_parameter * angle).abs() < 1e-9);
-                    prop_assert!((setpoint.orientation.angle_to(&goal) - (1.0 - path_parameter) * angle).abs() < 1e-9);
+                    prop_assert!((setpoint.position.angle_to(&start) - path_parameter * angle).abs() < 1e-9);
+                    prop_assert!((setpoint.position.angle_to(&goal) - (1.0 - path_parameter) * angle).abs() < 1e-9);
                 }
                 Err(error) => prop_assert!(error == GuidanceError::NonFinite && !time.is_finite()),
             }
@@ -443,7 +473,7 @@ proptest! {
         time in any_scalar(),
         fraction in 0.0..1.0_f64,
     ) {
-        let mut trajectory = Trajectory::<f64, 2, 8>::new();
+        let mut trajectory = Trajectory::<SVector<f64, 2>, 8>::new();
         let mut point_time = start_time;
         for (gap, position, velocity, acceleration) in samples {
             trajectory.push(TrajectoryPoint::new(point_time, Setpoint::new(position, velocity, acceleration))).unwrap();
@@ -476,10 +506,143 @@ proptest! {
         }
     }
 
+    /// An orientation waypoint builds from a unit quaternion and refuses anything else, and its
+    /// `is_reached` answers exactly for rotations: `NonFinite` for a non-finite quaternion,
+    /// `InvalidParameter` for one off unit length.
+    #[test]
+    fn orientation_waypoints_check_every_quaternion(
+        orientation in any_quaternion(),
+        query in any_quaternion(),
+        radius in prop_oneof![3 => positive_scalar(), 1 => Just(5e-324), 1 => Just(f64::MAX)],
+    ) {
+        let built = Waypoint::new(orientation, radius);
+        let expected_build = if !orientation.coords.iter().all(|coord| coord.is_finite()) {
+            Err(GuidanceError::NonFinite)
+        } else if is_rotation(&orientation) {
+            Ok(())
+        } else {
+            Err(GuidanceError::InvalidParameter)
+        };
+        prop_assert_eq!(built.map(|_| ()), expected_build);
+        let waypoint = Waypoint::new(UnitQuaternion::identity(), radius).unwrap();
+        match waypoint.is_reached(&query) {
+            Ok(reached) => {
+                prop_assert!(is_rotation(&query));
+                // Away from the boundary, where the two ways of measuring the angle may differ in
+                // the last bits, the answer matches the angle.
+                let angle = query.angle();
+                if angle < radius * (1.0 - 1e-9) {
+                    prop_assert!(reached);
+                } else if angle > radius * (1.0 + 1e-9) {
+                    prop_assert!(!reached);
+                }
+            }
+            Err(GuidanceError::NonFinite) => prop_assert!(!query.coords.iter().all(|coord| coord.is_finite())),
+            Err(error) => {
+                prop_assert_eq!(error, GuidanceError::InvalidParameter);
+                prop_assert!(query.coords.iter().all(|coord| coord.is_finite()) && !is_rotation(&query));
+            }
+        }
+    }
+
+    /// A rotation with per-axis body-rate limits, between any orientations and down to subnormal
+    /// angles, either builds and keeps every sample finite and within its limits, or reports why
+    /// it can't.
+    #[test]
+    fn orientation_segments_are_finite_and_within_limits_or_rejected(
+        start in any_quaternion(),
+        rotation in any_rotation_vector(),
+        max_velocity in prop_oneof![3 => positive_vector::<3>(), 1 => any_vector::<3>()],
+        max_acceleration in prop_oneof![3 => positive_vector::<3>(), 1 => any_vector::<3>()],
+        time in any_scalar(),
+        fraction in 0.0..1.0_f64,
+    ) {
+        let goal = start * UnitQuaternion::from_scaled_axis(rotation);
+        let results = [
+            LinearSegment::trapezoidal(start, goal, max_velocity, max_acceleration).map(|segment| {
+                let samples = [time, segment.duration() * fraction].map(|time| segment.sample(time));
+                (samples, segment.duration())
+            }),
+            LinearSegment::minimum_jerk_with_limits(start, goal, max_velocity, max_acceleration).map(|segment| {
+                let samples = [time, segment.duration() * fraction].map(|time| segment.sample(time));
+                (samples, segment.duration())
+            }),
+        ];
+        for result in results {
+            match result {
+                Ok((samples, duration)) => {
+                    prop_assert!(is_rotation(&start));
+                    prop_assert!(duration.is_finite() && duration > 0.0);
+                    for sample in samples {
+                        match sample {
+                            Ok(setpoint) => {
+                                prop_assert!(setpoint.is_finite());
+                                prop_assert!(is_rotation(&setpoint.position));
+                                for axis in 0..3 {
+                                    let slack = 1.0 + LIMIT_TOLERANCE;
+                                    prop_assert!(setpoint.velocity[axis].abs() <= max_velocity[axis] * slack + 1e-300);
+                                    prop_assert!(
+                                        setpoint.acceleration[axis].abs() <= max_acceleration[axis] * slack + 1e-300
+                                    );
+                                }
+                            }
+                            Err(error) => prop_assert!(error == GuidanceError::NonFinite && !time.is_finite()),
+                        }
+                    }
+                }
+                Err(error) => prop_assert!(matches!(
+                    error,
+                    GuidanceError::NonFinite | GuidanceError::InvalidParameter
+                )),
+            }
+        }
+    }
+
+    /// A sequencer walks a mission of orientations: finite progress, never backward, unchanged
+    /// on every rejected update, and complete once driven onto each waypoint.
+    #[test]
+    fn orientation_sequencer_keeps_the_guidance_contract(
+        mission in proptest::collection::vec((any_orientation(), 1.0e-6..1.0_f64), 1..5),
+        leg_plane in any::<bool>(),
+        steps in proptest::collection::vec((any_quaternion(), any_scalar()), 0..16),
+    ) {
+        let waypoints: Vec<_> =
+            mission.iter().map(|(orientation, radius)| Waypoint::new(*orientation, *radius).unwrap()).collect();
+        let rule = if leg_plane { SwitchingRule::AcceptanceRadiusOrLegPlane } else { SwitchingRule::AcceptanceRadius };
+        let mut sequencer = Sequencer::new(Mission::<UnitQuaternion<f64>, 8>::from_waypoints(&waypoints).unwrap(), rule).unwrap();
+        let mut furthest = 0;
+        for (orientation, time_step) in steps {
+            let (result, contract_held) =
+                call_checking_unchanged_on_err(&mut sequencer, |sequencer| sequencer.update(&orientation, time_step));
+            prop_assert!(contract_held);
+            match result {
+                Ok(progress) => {
+                    prop_assert!(is_rotation(&orientation) && time_step.is_finite() && time_step > 0.0);
+                    prop_assert!(is_rotation(progress.target()));
+                    let index = match progress {
+                        Progress::Moving { index, .. } | Progress::Holding { index, .. } => index,
+                        Progress::Complete { .. } | Progress::Aborted { .. } => waypoints.len(),
+                    };
+                    prop_assert!(index >= furthest);
+                    furthest = index;
+                }
+                Err(error) => prop_assert!(matches!(
+                    error,
+                    GuidanceError::NonFinite | GuidanceError::InvalidParameter
+                )),
+            }
+        }
+        for waypoint in &waypoints {
+            sequencer.update(waypoint.configuration(), 1e-3).unwrap();
+            sequencer.update(waypoint.configuration(), 1e-3).unwrap();
+        }
+        prop_assert!(sequencer.is_complete(), "{:?}", sequencer.progress());
+    }
+
     /// A full trajectory reports its capacity and changes nothing.
     #[test]
     fn full_trajectory_reports_capacity(position in finite_vector::<4>()) {
-        let mut trajectory = Trajectory::<f64, 4, 3>::new();
+        let mut trajectory = Trajectory::<SVector<f64, 4>, 3>::new();
         for step in 0..3_u8 {
             trajectory.push(TrajectoryPoint::new(f64::from(step), Setpoint::hold(position))).unwrap();
         }

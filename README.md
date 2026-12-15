@@ -59,8 +59,10 @@ Non-goals for v1, stated up front to prevent scope creep:
    (`acceptance_radius`, `lookahead_distance`, `navigation_constant`, `time_step`, not `r`,
    `delta`, `n`, `dt`). Each guidance law's rustdoc states its equation next to the code that
    implements it.
-2. **Generic where the math is.** Configuration-space laws are written once for any $N$ and any
-   real scalar; only what is genuinely vehicle-specific lives in `vehicle`.
+2. **Generic where the math is.** Configuration-space laws are written once over a small
+   `Configuration` trait (difference $q \boxminus q_0$ and retraction $q_0 \boxplus \delta$),
+   implemented for `SVector<T, N>` and `UnitQuaternion<T>`, and for any real scalar; only what
+   is genuinely vehicle-specific lives in `vehicle`.
 3. **Embedded first, no heap.** The core is `no_std` and never allocates; trajectories and
    waypoint sequences live in fixed-capacity storage chosen at compile time. CI builds it for
    `thumbv7em-none-eabihf` on every PR.
@@ -87,7 +89,7 @@ and homing in `vehicle`), and **sequencing** (waypoint sequences over a plan).
 pub trait Guidance {
     type Scalar: RealField + Copy;      // f32 or f64
     type State;                         // what the law reads: anything
-    type Setpoint;                      // what it commands: Setpoint<T, N>, a course, an acceleration
+    type Setpoint;                      // what it commands: Setpoint<C>, a course, an acceleration
     fn update(
         &mut self,
         state: &Self::State,
@@ -99,9 +101,10 @@ pub trait Guidance {
 
 - **Time is explicit.** Guidance is discrete-time and takes the time step on every update; a
   non-positive step is a `GuidanceError`, not a division by zero.
-- **One shared setpoint for configuration space.** `Setpoint<T, N>` carries position, velocity
-  and acceleration feedforward, the input a tracking controller wants. Vehicle laws return their
-  own setpoints.
+- **One shared setpoint for configuration space.** `Setpoint<C>` carries position, velocity
+  and acceleration feedforward, the input a tracking controller wants, for any
+  `C: Configuration`: joint angles, a position, or an orientation with body rates. Vehicle laws
+  return their own setpoints.
 - **Frames are the caller's.** No type carries a frame tag, in the core or in `vehicle`: a
   position is a plain `SVector`, and the caller states whether its axes are north and east,
   east and north, or joint angles.
@@ -123,7 +126,7 @@ To see a joint-space move on the planar arm, with its tracking error and joint-l
 | Flag      | Default | Enables                                                  |
 | --------- | ------- | -------------------------------------------------------- |
 | `std`     | on      | `std` support and the platform's float math              |
-| `serde`   | off     | `Serialize` and `Deserialize` for `Waypoint`, `Trajectory`, `TrajectoryPoint`, `Setpoint`, `OrientationSetpoint`, `Mission` and `SwitchingRule`, without `std` |
+| `serde`   | off     | `Serialize` and `Deserialize` for `Waypoint`, `Trajectory`, `TrajectoryPoint`, `Setpoint`, `Mission` and `SwitchingRule`, without `std` |
 
 Without `std`, float math comes from `libm`, always on. There is deliberately no `alloc` feature.
 With `serde`, validated types are checked as they are read, exactly as their constructors check
