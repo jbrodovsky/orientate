@@ -3,8 +3,9 @@
 Guidance in Rust, written the way the math is written: waypoints, trajectories and guidance laws
 that don't care what the state is.
 
-Guidance turns a plan into setpoints. The core works on configurations $q \in \mathbb{R}^N$,
-whatever their axes mean, and returns a position with velocity and acceleration feedforward for
+Guidance turns a plan into setpoints. The core works on any configuration space with a vector
+tangent space: vectors $q \in \mathbb{R}^N$, whatever their axes mean, and orientations on
+$SO(3)$, and returns a position with velocity and acceleration feedforward for
 a controller to track. The core is `no_std`, never allocates and never panics.
 
 !!! warning "Status: v0.3.0"

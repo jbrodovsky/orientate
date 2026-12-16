@@ -6,6 +6,7 @@
 use nalgebra::{ComplexField, RealField, SVector};
 
 use crate::GuidanceError;
+use crate::configuration::Configuration;
 
 /// Checks that every component of `vector` is finite.
 pub(crate) fn finite_vector<T: RealField + Copy, const N: usize>(vector: &SVector<T, N>) -> Result<(), GuidanceError> {
@@ -13,6 +14,18 @@ pub(crate) fn finite_vector<T: RealField + Copy, const N: usize>(vector: &SVecto
         Ok(())
     } else {
         Err(GuidanceError::NonFinite)
+    }
+}
+
+/// Checks a configuration: [`GuidanceError::NonFinite`] if any component is not finite, and
+/// [`GuidanceError::InvalidParameter`] if it fails [`Configuration::is_valid`].
+pub(crate) fn valid_configuration<C: Configuration>(configuration: &C) -> Result<(), GuidanceError> {
+    if !configuration.is_finite() {
+        Err(GuidanceError::NonFinite)
+    } else if configuration.is_valid() {
+        Ok(())
+    } else {
+        Err(GuidanceError::InvalidParameter)
     }
 }
 

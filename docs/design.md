@@ -59,7 +59,7 @@ the three crates are meant to feel like one stack.
     and it keeps generic bounds short (`G: Guidance`). The setpoint is per law, because a course
     command and a joint trajectory sample are different things; the core provides one shared
     plain-data type, `Setpoint<T, N>` (position, velocity, acceleration with feedforward), that
-    every configuration-space law returns. Vehicle laws define their own (course, lateral
+    every configuration-space law returns (`Setpoint<C>` since decision 27). Vehicle laws define their own (course, lateral
     acceleration). Matching `regulate`'s inputs is checked when the two are wired together in
     `orientate-examples`, not by a type dependency.
 14. **Validated plain data.** `Waypoint` and `Trajectory` are `Copy` plain data with private
@@ -69,7 +69,7 @@ the three crates are meant to feel like one stack.
     $\lVert q - q_i \rVert \le R$. For a robot arm with mixed joint units (radians and
     meters), scale the axes before building waypoints, or use a per-axis tolerance once one is
     needed (an additive change).
-16. **Concrete spaces, shared time scaling (#36, #38).** There is no configuration-space or
+16. **Concrete spaces, shared time scaling (#36, #38).** *Reversed by decision 27.* There is no configuration-space or
     manifold trait. $\mathbb{R}^N$ segments work on `SVector<T, N>`, and $SO(3)$ gets its own
     segment on nalgebra's `UnitQuaternion` (#38). What they share is the scalar `TimeScaling`
     and the `Reference` trait, so one sampler runs either. A trait over spaces was rejected for
@@ -115,7 +115,11 @@ the three crates are meant to feel like one stack.
     coefficient bounds, so an interval too short for its change fails once, at `new`, rather
     than at some later sample. Lookup is a binary search over the points, $O(\log n)$ per
     sample with nothing cached, so `sample` stays `&self`.
-22. **Orientation segments (#38).** `SlerpSegment` turns from $q_0$ to $q_f$ about the fixed
+22. **Orientation segments (#38).** *Since decision 27, `SlerpSegment` is
+    `LinearSegment<UnitQuaternion<T>, S>` and `OrientationSetpoint` is
+    `Setpoint<UnitQuaternion<T>>` (fields `position`, `velocity`, `acceleration`); the math
+    below is unchanged, and a quaternion off the wire that is not unit length is now refused
+    rather than normalized.* `SlerpSegment` turns from $q_0$ to $q_f$ about the fixed
     axis of the shortest rotation, $\phi = \operatorname{Log}(q_0^{-1} \otimes q_f)$ with
     $\lVert \phi \rVert \le \pi$, along any `TimeScaling`, and returns an
     `OrientationSetpoint`: a `UnitQuaternion` that rotates body-frame vectors into the fixed
@@ -190,6 +194,28 @@ the three crates are meant to feel like one stack.
     function of time: `ConstantDrift`, and `GustingDrift` with repeating $1 - \cos$ gusts,
     deterministic so a test repeats. `CrossTrackMetrics` and `WaypointTimes` measure path
     following and missions. There are no named vehicle models (decision 24).
+
+27. **A configuration trait (reverses decision 16).** The core is generic over
+    `Configuration`, a small trait defined in orientate: `difference` ($q \boxminus q_0$, the
+    tangent vector at $q_0$ that leads to $q$), `retract` ($q_0 \boxplus \delta$), `is_finite`,
+    `origin` (a fixed point, used as filler in fixed-capacity storage), and two provided
+    methods: `is_valid` (a representation's constraint, such as unit norm; `true` by default)
+    and `interpolate` (overridden so that segments end exactly). Meaning and argument order
+    match `estimate`'s `Manifold` (`boxminus`, `boxplus`), so a type can implement both by
+    forwarding. Implementations: `SVector<T, N>` and `UnitQuaternion<T>`, perturbed on the right
+    so tangents are body-frame rotation vectors. The tangent is always an `SVector`: `Tangent`
+    is a sealed trait whose operations are private, which keeps the core types at
+    `Waypoint<C>`, `Setpoint<C>`, `LinearSegment<C, S>`, `Trajectory<C, CAP>` and
+    `Mission<C, CAP>`, with no `DefaultAllocator` bounds (the core has no `Dyn`). There is no
+    `distance`: acceptance uses $\lVert q \boxminus q_i \rVert$, and mixed-unit arms still scale
+    their axes (decision 15). `SlerpSegment` and `OrientationSetpoint` fold into the generic
+    types. `ViaPoints` stays on `SVector` for now: Hermite interpolation on $SO(3)$ needs the
+    end velocity transported to the start's tangent space. The leg-plane test is
+    $(q \boxminus q_i) \cdot (-(p_i \boxminus q_i)) \ge 0$, both tangents at $q_i$, and an
+    overflowing difference falls back to the difference from the geodesic midpoint, a positive
+    multiple of it. The trait is meant to move to a shared embedded manifold crate used by both
+    orientate and `estimate`, re-exported from `orientate::configuration` so the move is not
+    breaking. Breaking for v0.4.0. Decided by James, 2026-12-15.
 
 ## Public dependencies (#28)
 

@@ -217,7 +217,7 @@ impl<T: RealField + Copy, const N: usize> DoubleIntegrator<T, N> {
 /// ```
 ///
 /// with $q$ rotating body-frame vectors into the fixed frame and $\omega$, $u$ in the body
-/// frame, the conventions of [`OrientationSetpoint`](orientate::OrientationSetpoint). It is the
+/// frame, the conventions of an orientation [`Setpoint`](orientate::Setpoint). It is the
 /// rotational baseline plant, as [`DoubleIntegrator`] is for configuration space: a rigid body
 /// whose controller has already cancelled its inertia. [`AttitudeDoubleIntegrator::step`] gives
 /// the update.

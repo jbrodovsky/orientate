@@ -1,9 +1,10 @@
-//! Waypoints in an $N$-dimensional configuration space.
+//! Waypoints in any [`Configuration`] space.
 //!
-//! A [`Waypoint`] is a configuration $q_i \in \mathbb{R}^N$ to reach, with an acceptance radius
-//! $R > 0$, an optional speed toward it and an optional hold time once there. The configuration
-//! is whatever the caller's space is: a local NED or ENU position ($N = 3$), a planar position
-//! ($N = 2$) or the joint angles of a robot arm ($N = 6$ or $7$). Waypoints are uploaded by the
+//! A [`Waypoint`] is a configuration $q_i$ to reach, with an acceptance radius $R > 0$, an
+//! optional speed toward it and an optional hold time once there. The configuration is whatever
+//! the caller's space is: a local NED or ENU position (`Vector3`), a planar position
+//! (`Vector2`), the joint angles of a robot arm (`Vector6`), or an orientation
+//! (`UnitQuaternion`, with $R$ in radians). Waypoints are uploaded by the
 //! companion computer and only ever followed onboard; they are `Copy` plain data, checked once
 //! when built.
 //!
@@ -21,10 +22,11 @@
 //! # Ok::<(), GuidanceError>(())
 //! ```
 
-use nalgebra::{RealField, SVector};
+use nalgebra::RealField;
 
 use crate::GuidanceError;
-use crate::validate::{finite_vector, non_negative, positive};
+use crate::configuration::{Configuration, TangentOperations};
+use crate::validate::{non_negative, positive, valid_configuration};
 
 /// A configuration to reach, with how close counts as reached.
 ///
@@ -47,16 +49,20 @@ use crate::validate::{finite_vector, non_negative, positive};
 /// assert_eq!(waypoint.speed(), None);
 /// # Ok::<(), GuidanceError>(())
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub struct Waypoint<T: RealField + Copy, const N: usize> {
-    configuration: SVector<T, N>,
-    acceptance_radius: T,
-    speed: Option<T>,
-    hold_time: T,
+#[cfg_attr(
+    feature = "serde",
+    serde(bound(serialize = "C: serde::Serialize, C::Scalar: serde::Serialize"))
+)]
+pub struct Waypoint<C: Configuration> {
+    configuration: C,
+    acceptance_radius: C::Scalar,
+    speed: Option<C::Scalar>,
+    hold_time: C::Scalar,
 }
 
-impl<T: RealField + Copy, const N: usize> Waypoint<T, N> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy> Waypoint<C> {
     /// Creates a waypoint with no speed and no hold time.
     ///
     /// # Arguments
@@ -72,7 +78,8 @@ impl<T: RealField + Copy, const N: usize> Waypoint<T, N> {
     /// # Errors
     ///
     /// [`GuidanceError::NonFinite`] if `configuration` or `acceptance_radius` contains a NaN or
-    /// $\pm\infty$, and [`GuidanceError::InvalidParameter`] if `acceptance_radius` is not $> 0$.
+    /// $\pm\infty$, and [`GuidanceError::InvalidParameter`] if `configuration` fails
+    /// [`Configuration::is_valid`] or `acceptance_radius` is not $> 0$.
     ///
     /// # Examples
     ///
@@ -84,7 +91,7 @@ impl<T: RealField + Copy, const N: usize> Waypoint<T, N> {
     /// assert_eq!(Waypoint::new(Vector2::new(1.0, 2.0), 0.0), Err(GuidanceError::InvalidParameter));
     /// assert_eq!(Waypoint::new(Vector2::new(f64::NAN, 2.0), 0.5), Err(GuidanceError::NonFinite));
     /// ```
-    pub fn new(configuration: SVector<T, N>, acceptance_radius: T) -> Result<Self, GuidanceError> {
+    pub fn new(configuration: C, acceptance_radius: T) -> Result<Self, GuidanceError> {
         Self::builder(configuration, acceptance_radius).build()
     }
 
@@ -109,7 +116,7 @@ impl<T: RealField + Copy, const N: usize> Waypoint<T, N> {
     /// assert_eq!(waypoint.speed(), Some(2.0));
     /// # Ok::<(), GuidanceError>(())
     /// ```
-    pub fn builder(configuration: SVector<T, N>, acceptance_radius: T) -> WaypointBuilder<T, N> {
+    pub fn builder(configuration: C, acceptance_radius: T) -> WaypointBuilder<C> {
         WaypointBuilder {
             configuration,
             acceptance_radius,
@@ -134,7 +141,7 @@ impl<T: RealField + Copy, const N: usize> Waypoint<T, N> {
     /// assert_eq!(waypoint.configuration(), &Vector2::new(1.0, 2.0));
     /// # Ok::<(), GuidanceError>(())
     /// ```
-    pub const fn configuration(&self) -> &SVector<T, N> {
+    pub const fn configuration(&self) -> &C {
         &self.configuration
     }
 
@@ -199,10 +206,11 @@ impl<T: RealField + Copy, const N: usize> Waypoint<T, N> {
     /// Checks whether a configuration is within the acceptance radius.
     ///
     /// ```math
-    /// \frac{\lVert q - q_i \rVert}{R} \le 1
+    /// \frac{\lVert q \boxminus q_i \rVert}{R} \le 1
     /// ```
     ///
-    /// The norm is Euclidean. For mixed units (radians and meters on one arm), scale the axes
+    /// The norm is the Euclidean norm of the tangent vector: the distance for a vector, the
+    /// angle in radians for a rotation. For mixed units (radians and meters on one arm), scale the axes
     /// before building waypoints. Dividing by $R$ before the norm means the squared norm can only
     /// overflow when $q$ is already outside the radius, so the answer is right for every finite
     /// input.
@@ -217,7 +225,8 @@ impl<T: RealField + Copy, const N: usize> Waypoint<T, N> {
     ///
     /// # Errors
     ///
-    /// [`GuidanceError::NonFinite`] if `configuration` contains a NaN or $\pm\infty$.
+    /// [`GuidanceError::NonFinite`] if `configuration` contains a NaN or $\pm\infty$, and
+    /// [`GuidanceError::InvalidParameter`] if it fails [`Configuration::is_valid`].
     ///
     /// # Examples
     ///
@@ -230,16 +239,16 @@ impl<T: RealField + Copy, const N: usize> Waypoint<T, N> {
     /// assert!(!waypoint.is_reached(&Vector2::new(1.0, 0.1))?);
     /// # Ok::<(), GuidanceError>(())
     /// ```
-    pub fn is_reached(&self, configuration: &SVector<T, N>) -> Result<bool, GuidanceError> {
-        finite_vector(configuration)?;
-        let offset = configuration - self.configuration;
+    pub fn is_reached(&self, configuration: &C) -> Result<bool, GuidanceError> {
+        valid_configuration(configuration)?;
+        let offset = configuration.difference(&self.configuration);
         Ok(offset.unscale(self.acceptance_radius).norm() <= T::one())
     }
 
     /// The filler for unused storage slots: the origin with a unit radius, never exposed.
     pub(crate) fn placeholder() -> Self {
         Self {
-            configuration: SVector::zeros(),
+            configuration: C::origin(),
             acceptance_radius: T::one(),
             speed: None,
             hold_time: T::zero(),
@@ -264,15 +273,15 @@ impl<T: RealField + Copy, const N: usize> Waypoint<T, N> {
 /// assert_eq!(waypoint.hold_time(), 30.0);
 /// # Ok::<(), GuidanceError>(())
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WaypointBuilder<T: RealField + Copy, const N: usize> {
-    configuration: SVector<T, N>,
-    acceptance_radius: T,
-    speed: Option<T>,
-    hold_time: T,
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WaypointBuilder<C: Configuration> {
+    configuration: C,
+    acceptance_radius: C::Scalar,
+    speed: Option<C::Scalar>,
+    hold_time: C::Scalar,
 }
 
-impl<T: RealField + Copy, const N: usize> WaypointBuilder<T, N> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy> WaypointBuilder<C> {
     /// Sets the speed toward the waypoint.
     ///
     /// # Arguments
@@ -334,8 +343,9 @@ impl<T: RealField + Copy, const N: usize> WaypointBuilder<T, N> {
     /// # Errors
     ///
     /// [`GuidanceError::NonFinite`] if any value is a NaN or $\pm\infty$, and
-    /// [`GuidanceError::InvalidParameter`] if the acceptance radius or speed is not $> 0$ or the
-    /// hold time is $< 0$.
+    /// [`GuidanceError::InvalidParameter`] if the configuration fails
+    /// [`Configuration::is_valid`], the acceptance radius or speed is not $> 0$, or the hold time
+    /// is $< 0$.
     ///
     /// # Examples
     ///
@@ -347,8 +357,8 @@ impl<T: RealField + Copy, const N: usize> WaypointBuilder<T, N> {
     /// assert_eq!(builder.speed(-1.0).build(), Err(GuidanceError::InvalidParameter));
     /// assert_eq!(builder.hold_time(f64::NAN).build(), Err(GuidanceError::NonFinite));
     /// ```
-    pub fn build(self) -> Result<Waypoint<T, N>, GuidanceError> {
-        finite_vector(&self.configuration)?;
+    pub fn build(self) -> Result<Waypoint<C>, GuidanceError> {
+        valid_configuration(&self.configuration)?;
         Ok(Waypoint {
             configuration: self.configuration,
             acceptance_radius: positive(self.acceptance_radius)?,
@@ -359,10 +369,10 @@ impl<T: RealField + Copy, const N: usize> WaypointBuilder<T, N> {
 }
 
 /// Builds the waypoint, as [`WaypointBuilder::build`].
-impl<T: RealField + Copy, const N: usize> TryFrom<WaypointBuilder<T, N>> for Waypoint<T, N> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy> TryFrom<WaypointBuilder<C>> for Waypoint<C> {
     type Error = GuidanceError;
 
-    fn try_from(builder: WaypointBuilder<T, N>) -> Result<Self, GuidanceError> {
+    fn try_from(builder: WaypointBuilder<C>) -> Result<Self, GuidanceError> {
         builder.build()
     }
 }
@@ -374,14 +384,15 @@ impl<T: RealField + Copy, const N: usize> TryFrom<WaypointBuilder<T, N>> for Way
 #[cfg(feature = "serde")]
 #[derive(serde::Deserialize)]
 #[serde(rename = "Waypoint", deny_unknown_fields)]
-struct WaypointWire<T: RealField + Copy, const N: usize> {
-    configuration: SVector<T, N>,
-    acceptance_radius: T,
+#[serde(bound(deserialize = "C: serde::Deserialize<'de>, C::Scalar: serde::Deserialize<'de>"))]
+struct WaypointWire<C: Configuration> {
+    configuration: C,
+    acceptance_radius: C::Scalar,
     // A missing `Option` field reads as `None` without `#[serde(default)]`, which would add a
     // `T: Default` bound.
-    speed: Option<T>,
+    speed: Option<C::Scalar>,
     #[serde(default = "zero_hold_time")]
-    hold_time: T,
+    hold_time: C::Scalar,
 }
 
 /// The hold time of a waypoint read without one: move on at once.
@@ -392,12 +403,13 @@ fn zero_hold_time<T: RealField + Copy>() -> T {
 
 /// Reads a waypoint and checks it with [`WaypointBuilder::build`].
 #[cfg(feature = "serde")]
-impl<'de, T, const N: usize> serde::Deserialize<'de> for Waypoint<T, N>
+impl<'de, C> serde::Deserialize<'de> for Waypoint<C>
 where
-    T: RealField + Copy + serde::Deserialize<'de>,
+    C: Configuration + serde::Deserialize<'de>,
+    C::Scalar: serde::Deserialize<'de>,
 {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = WaypointWire::<T, N>::deserialize(deserializer)?;
+        let wire = WaypointWire::<C>::deserialize(deserializer)?;
         WaypointBuilder {
             configuration: wire.configuration,
             acceptance_radius: wire.acceptance_radius,
@@ -413,7 +425,7 @@ where
 mod tests {
     use super::Waypoint;
     use crate::GuidanceError;
-    use nalgebra::{SVector, Vector2};
+    use nalgebra::{Quaternion, SVector, UnitQuaternion, Vector2};
 
     #[test]
     fn builder_sets_every_field() {
@@ -478,5 +490,24 @@ mod tests {
             waypoint.is_reached(&Vector2::new(f64::NAN, 1.0)),
             Err(GuidanceError::NonFinite)
         );
+    }
+
+    #[test]
+    fn orientations_are_reached_within_an_angle() {
+        let level = UnitQuaternion::identity();
+        let waypoint = Waypoint::new(level, 0.1).unwrap();
+        assert_eq!(
+            waypoint.is_reached(&UnitQuaternion::from_euler_angles(0.0, 0.0, 0.099)),
+            Ok(true)
+        );
+        assert_eq!(
+            waypoint.is_reached(&UnitQuaternion::from_euler_angles(0.0, 0.0, 0.101)),
+            Ok(false)
+        );
+        let negated = UnitQuaternion::new_unchecked(Quaternion::from_vector(-level.coords));
+        assert_eq!(waypoint.is_reached(&negated), Ok(true));
+        let stretched = UnitQuaternion::new_unchecked(Quaternion::new(2.0, 0.0, 0.0, 0.0));
+        assert_eq!(waypoint.is_reached(&stretched), Err(GuidanceError::InvalidParameter));
+        assert_eq!(Waypoint::new(stretched, 0.1), Err(GuidanceError::InvalidParameter));
     }
 }

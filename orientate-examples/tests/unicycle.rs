@@ -7,7 +7,7 @@
 //! with a loiter for a number of turns.
 
 use core::f64::consts::{PI, TAU};
-use nalgebra::Vector2;
+use nalgebra::{SVector, Vector2};
 use orientate::vehicle::Turn;
 use orientate::vehicle::path::{
     CourseSetpoint, IntegralLineOfSight, Line, LineOfSight, Loiter, LoiterLimit, Orbit, Path, PathState, PurePursuit,
@@ -253,7 +253,7 @@ fn line_of_sight_walks_a_mission_with_a_loiter_for_turns() {
         Vector2::new(0.0, 500.0),
         Vector2::new(0.0, 0.0),
     ];
-    let mut mission = Mission::<f64, 2, 8>::new();
+    let mut mission = Mission::<SVector<f64, 2>, 8>::new();
     for (index, corner) in corners.into_iter().enumerate() {
         let hold_time = if index == 0 { 600.0 } else { 0.0 };
         mission
