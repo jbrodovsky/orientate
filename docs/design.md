@@ -216,6 +216,9 @@ the three crates are meant to feel like one stack.
     multiple of it. The trait is meant to move to a shared embedded manifold crate used by both
     orientate and `estimate`, re-exported from `orientate::configuration` so the move is not
     breaking. Breaking for v0.4.0. Decided by James, 2026-12-15.
+    *Prototype (2026-12-16): `Configuration` is now `manifolds::Manifold<Tangent: Tangent<Scalar>>`
+    plus `Copy + PartialEq + Debug`, `is_finite`, `origin`, `is_valid` and `interpolate`;
+    `difference`/`retract` forward to `boxminus`/`boxplus`.*
 
 ## Public dependencies (#28)
 
