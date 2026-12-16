@@ -1,6 +1,6 @@
 [package]
-name = "orientate-sim"
-description = "Desktop guidance simulation for orientate: plants, disturbances and tracking metrics."
+name = "orientate-examples"
+description = "Worked examples for orientate, with the plants, disturbances and metrics that simulate their data."
 version.workspace = true
 authors.workspace = true
 edition.workspace = true

@@ -22,7 +22,7 @@
 //! use core::f64::consts::FRAC_PI_2;
 //! use nalgebra::Vector2;
 //! use orientate::GuidanceError;
-//! use orientate_sim::arm::TwoLinkArm;
+//! use orientate_examples::arm::TwoLinkArm;
 //!
 //! let arm = TwoLinkArm::new(0.4, 0.3, Vector2::zeros())?;
 //! assert_eq!(arm.end_effector()?, Vector2::new(0.7, 0.0));
@@ -47,7 +47,7 @@ use crate::plant::DoubleIntegrator;
 /// ```
 /// use nalgebra::Vector2;
 /// use orientate::GuidanceError;
-/// use orientate_sim::arm::TwoLinkArm;
+/// use orientate_examples::arm::TwoLinkArm;
 ///
 /// // Accelerate the shoulder from rest for a second.
 /// let mut arm = TwoLinkArm::new(0.4_f64, 0.3, Vector2::zeros())?;
@@ -88,7 +88,7 @@ impl<T: RealField + Copy> TwoLinkArm<T> {
     /// ```
     /// use nalgebra::Vector2;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::arm::TwoLinkArm;
+    /// use orientate_examples::arm::TwoLinkArm;
     ///
     /// assert!(TwoLinkArm::new(0.4, 0.3, Vector2::zeros()).is_ok());
     /// assert_eq!(TwoLinkArm::new(0.0, 0.3, Vector2::zeros()), Err(GuidanceError::InvalidParameter));
@@ -140,7 +140,7 @@ impl<T: RealField + Copy> TwoLinkArm<T> {
     /// ```
     /// use nalgebra::Vector2;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::arm::TwoLinkArm;
+    /// use orientate_examples::arm::TwoLinkArm;
     ///
     /// let mut arm = TwoLinkArm::new(0.4, 0.3, Vector2::zeros())?;
     /// arm.step(&Vector2::new(0.0, 2.0), 0.5)?;
@@ -163,7 +163,7 @@ impl<T: RealField + Copy> TwoLinkArm<T> {
     /// ```
     /// use nalgebra::Vector2;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::arm::TwoLinkArm;
+    /// use orientate_examples::arm::TwoLinkArm;
     ///
     /// let arm = TwoLinkArm::new(0.4, 0.3, Vector2::new(0.1, 0.2))?;
     /// assert_eq!(arm.joint_angles(), &Vector2::new(0.1, 0.2));
@@ -184,7 +184,7 @@ impl<T: RealField + Copy> TwoLinkArm<T> {
     /// ```
     /// use nalgebra::Vector2;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::arm::TwoLinkArm;
+    /// use orientate_examples::arm::TwoLinkArm;
     ///
     /// assert_eq!(TwoLinkArm::new(0.4, 0.3, Vector2::zeros())?.joint_velocities(), &Vector2::zeros());
     /// # Ok::<(), GuidanceError>(())
@@ -204,7 +204,7 @@ impl<T: RealField + Copy> TwoLinkArm<T> {
     /// ```
     /// use nalgebra::Vector2;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::arm::TwoLinkArm;
+    /// use orientate_examples::arm::TwoLinkArm;
     ///
     /// assert_eq!(TwoLinkArm::new(0.4, 0.3, Vector2::zeros())?.upper_arm_length(), 0.4);
     /// # Ok::<(), GuidanceError>(())
@@ -224,7 +224,7 @@ impl<T: RealField + Copy> TwoLinkArm<T> {
     /// ```
     /// use nalgebra::Vector2;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::arm::TwoLinkArm;
+    /// use orientate_examples::arm::TwoLinkArm;
     ///
     /// assert_eq!(TwoLinkArm::new(0.4, 0.3, Vector2::zeros())?.forearm_length(), 0.3);
     /// # Ok::<(), GuidanceError>(())
@@ -261,7 +261,7 @@ impl<T: RealField + Copy> TwoLinkArm<T> {
     /// use core::f64::consts::PI;
     /// use nalgebra::Vector2;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::arm::TwoLinkArm;
+    /// use orientate_examples::arm::TwoLinkArm;
     ///
     /// let arm = TwoLinkArm::new(0.4, 0.3, Vector2::zeros())?;
     /// // Folded back on itself, the end effector sits l1 - l2 from the shoulder.
@@ -302,7 +302,7 @@ impl<T: RealField + Copy> TwoLinkArm<T> {
     /// use core::f64::consts::FRAC_PI_2;
     /// use nalgebra::Vector2;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::arm::TwoLinkArm;
+    /// use orientate_examples::arm::TwoLinkArm;
     ///
     /// let arm = TwoLinkArm::new(0.4, 0.3, Vector2::new(FRAC_PI_2, 0.0))?;
     /// assert!((arm.end_effector()? - Vector2::new(0.0, 0.7)).norm() < 1e-12);

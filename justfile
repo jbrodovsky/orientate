@@ -12,7 +12,7 @@ default:
     @just --list
 
 # Every CI job, in order.
-ci: fmt clippy test coverage rustdoc doc-lint user-guide bare-metal
+ci: fmt clippy test examples coverage rustdoc doc-lint user-guide bare-metal
 
 # rustfmt: check formatting.
 fmt:
@@ -31,7 +31,7 @@ clippy-default:
 
 # clippy (no_std)
 clippy-no-std:
-    cargo clippy --workspace --exclude orientate-sim --all-targets --no-default-features
+    cargo clippy --workspace --exclude orientate-examples --all-targets --no-default-features
 
 # clippy (serde)
 clippy-serde:
@@ -39,7 +39,11 @@ clippy-serde:
 
 # clippy (no_std + serde)
 clippy-no-std-serde:
-    cargo clippy --workspace --exclude orientate-sim --all-targets --no-default-features --features orientate/serde
+    cargo clippy --workspace --exclude orientate-examples --all-targets --no-default-features --features orientate/serde
+
+# examples: run every worked example in orientate-examples to completion.
+examples:
+    for file in orientate-examples/examples/*.rs; do cargo run -p orientate-examples --example "$(basename "$file" .rs)" || exit 1; done
 
 # test (unit tests, property tests and doctests), without and with every optional feature
 test:

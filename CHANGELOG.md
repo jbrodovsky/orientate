@@ -8,6 +8,13 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+### Changed
+
+- The unpublished `orientate-sim` crate is now `orientate-examples`, matching `estimate-examples`:
+  the worked examples and the plants, disturbances and metrics that simulate their data. Import
+  paths change from `orientate_sim::` to `orientate_examples::`; the core crate is unaffected.
+  CI and `just ci` gain an `examples` job that runs every example.
+
 ## [0.3.0] - 2026-12-14
 
 Vehicle path following on plain vectors: LOS, ILOS, pure pursuit and vector field on lines and

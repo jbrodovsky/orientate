@@ -1,7 +1,7 @@
 //! Repository tooling for `orientate`, run as `cargo xtask <task>`.
 //!
 //! `cargo xtask doc-lint` checks that the doc comment of every public item in `orientate` and
-//! `orientate-sim` follows the template in AGENTS.md ("Doc comments"): a one-line summary,
+//! `orientate-examples` follows the template in AGENTS.md ("Doc comments"): a one-line summary,
 //! optional details, then `# Arguments`, `# Returns`, `# Errors` and `# Examples` as the item
 //! needs them. rustdoc and clippy cannot check that structure on stable Rust, so this does.
 //!
@@ -24,7 +24,7 @@ use syn::{
 /// Library crates whose public API `doc-lint` checks: (crate name, root file under the workspace).
 const CRATES: [(&str, &str); 2] = [
     ("orientate", "orientate/src/lib.rs"),
-    ("orientate_sim", "orientate-sim/src/lib.rs"),
+    ("orientate_examples", "orientate-examples/src/lib.rs"),
 ];
 
 /// The standard doc sections, in the order they must appear.

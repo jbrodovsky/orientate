@@ -12,8 +12,8 @@ use orientate::{
     Guidance, GuidanceError, Interpolation, LinearSegment, Mission, OrientationSetpoint, Progress, Reference, Sampler,
     Sequencer, Setpoint, SlerpSegment, SwitchingRule, Trajectory, TrajectoryPoint, ViaPoints, Waypoint,
 };
-use orientate_sim::metrics::TrackingMetrics;
-use orientate_sim::plant::{AttitudeDoubleIntegrator, DoubleIntegrator};
+use orientate_examples::metrics::TrackingMetrics;
+use orientate_examples::plant::{AttitudeDoubleIntegrator, DoubleIntegrator};
 
 /// A leg of a mission as the tracker follows it: the waypoint index and the segment's playback.
 type Leg = (usize, Sampler<LinearSegment<f64, 6, Trapezoidal<f64>>>);
