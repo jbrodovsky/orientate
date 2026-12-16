@@ -10,6 +10,9 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Added
 
+- `vehicle::wrap_angle` is public. `orientate-examples` wrapped headings with its own copy, which
+  used a plain `%` rather than the library's round-to-nearest-turn reduction, so the closed-loop
+  checks were not run against the function the guidance laws use. Its copy is gone.
 - `Configuration`, the trait the core is now generic over: `difference` ($q \boxminus q_0$),
   `retract` ($q_0 \boxplus \delta$), `is_finite`, `origin`, and the provided `is_valid` and
   `interpolate`. Implemented for `SVector<T, N>` and `UnitQuaternion<T>` (docs/design.md,

@@ -45,8 +45,8 @@
 
 use nalgebra::{ComplexField, RealField, Vector2};
 use orientate::GuidanceError;
-use orientate::vehicle::VehicleState;
 use orientate::vehicle::path::CourseSetpoint;
+use orientate::vehicle::{VehicleState, wrap_angle};
 
 /// A kinematic unicycle: constant speed along its heading, a limited turn rate, and drift.
 ///
@@ -662,23 +662,6 @@ fn finite_vector<T: RealField + Copy>(vector: &Vector2<T>) -> Result<(), Guidanc
         Ok(())
     } else {
         Err(GuidanceError::NonFinite)
-    }
-}
-
-/// Wraps an angle into $(-\pi, \pi]$, using the exact floating-point remainder.
-///
-/// ```math
-/// \operatorname{wrap}(\theta) = \theta \bmod 2\pi, \text{ shifted by } \pm 2\pi \text{ into } (-\pi, \pi]
-/// ```
-fn wrap_angle<T: RealField + Copy>(angle: T) -> T {
-    let full_turn = T::two_pi();
-    let reduced = angle % full_turn;
-    if reduced <= -T::pi() {
-        reduced + full_turn
-    } else if reduced > T::pi() {
-        reduced - full_turn
-    } else {
-        reduced
     }
 }
 
