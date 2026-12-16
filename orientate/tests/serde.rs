@@ -5,7 +5,7 @@
 #![cfg(feature = "serde")]
 
 use nalgebra::{SVector, Unit, UnitQuaternion, Vector2, Vector3};
-use orientate::{Mission, OrientationSetpoint, Setpoint, SwitchingRule, Trajectory, TrajectoryPoint, Waypoint};
+use orientate::{Mission, Setpoint, SwitchingRule, Trajectory, TrajectoryPoint, Waypoint};
 use proptest::prelude::*;
 
 /// Finite 3-vectors over a wide range.
@@ -25,7 +25,10 @@ fn setpoint_round_trips_with_named_fields() {
         json,
         r#"{"position":[1.0,-2.0],"velocity":[0.5,0.0],"acceleration":[0.0,-9.81]}"#
     );
-    assert_eq!(serde_json::from_str::<Setpoint<f64, 2>>(&json).unwrap(), setpoint);
+    assert_eq!(
+        serde_json::from_str::<Setpoint<SVector<f64, 2>>>(&json).unwrap(),
+        setpoint
+    );
 }
 
 #[test]
@@ -36,9 +39,12 @@ fn waypoint_round_trips_and_optional_fields_default() {
         .build()
         .unwrap();
     let json = serde_json::to_string(&waypoint).unwrap();
-    assert_eq!(serde_json::from_str::<Waypoint<f64, 3>>(&json).unwrap(), waypoint);
+    assert_eq!(
+        serde_json::from_str::<Waypoint<SVector<f64, 3>>>(&json).unwrap(),
+        waypoint
+    );
 
-    let minimal: Waypoint<f64, 3> =
+    let minimal: Waypoint<SVector<f64, 3>> =
         serde_json::from_str(r#"{"configuration":[1.0,2.0,3.0],"acceptance_radius":0.5}"#).unwrap();
     assert_eq!(minimal, Waypoint::new(Vector3::new(1.0, 2.0, 3.0), 0.5).unwrap());
     assert_eq!(minimal.speed(), None);
@@ -53,7 +59,7 @@ fn waypoint_read_off_a_link_is_checked() {
         r#"{"configuration":[0.0,0.0],"acceptance_radius":1.0,"hold_time":-2.0}"#,
     ];
     for json in cases {
-        let error = serde_json::from_str::<Waypoint<f64, 2>>(json).unwrap_err();
+        let error = serde_json::from_str::<Waypoint<SVector<f64, 2>>>(json).unwrap_err();
         assert!(
             error.to_string().contains("parameter is outside its valid range"),
             "{error}"
@@ -61,10 +67,13 @@ fn waypoint_read_off_a_link_is_checked() {
     }
     // A misspelled optional field is refused, not ignored: otherwise the hold would be zero.
     let misspelled = r#"{"configuration":[0.0,0.0],"acceptance_radius":1.0,"hold_tme":30.0}"#;
-    let error = serde_json::from_str::<Waypoint<f64, 2>>(misspelled).unwrap_err();
+    let error = serde_json::from_str::<Waypoint<SVector<f64, 2>>>(misspelled).unwrap_err();
     assert!(error.to_string().contains("unknown field `hold_tme`"), "{error}");
     // A configuration of the wrong dimension is a format error, never a panic.
-    assert!(serde_json::from_str::<Waypoint<f64, 2>>(r#"{"configuration":[0.0],"acceptance_radius":1.0}"#).is_err());
+    assert!(
+        serde_json::from_str::<Waypoint<SVector<f64, 2>>>(r#"{"configuration":[0.0],"acceptance_radius":1.0}"#)
+            .is_err()
+    );
 }
 
 #[test]
@@ -73,21 +82,24 @@ fn trajectory_is_a_sequence_and_round_trips() {
         TrajectoryPoint::new(0.0, Setpoint::hold(Vector2::new(0.0, 0.0))),
         TrajectoryPoint::new(1.5, Setpoint::hold(Vector2::new(1.0, 1.0))),
     ];
-    let trajectory = Trajectory::<f64, 2, 4>::from_points(&points).unwrap();
+    let trajectory = Trajectory::<SVector<f64, 2>, 4>::from_points(&points).unwrap();
     let json = serde_json::to_string(&trajectory).unwrap();
     assert!(json.starts_with(r#"[{"time":0.0,"setpoint":"#), "{json}");
     assert_eq!(
-        serde_json::from_str::<Trajectory<f64, 2, 4>>(&json).unwrap(),
+        serde_json::from_str::<Trajectory<SVector<f64, 2>, 4>>(&json).unwrap(),
         trajectory
     );
-    assert_eq!(serde_json::to_string(&Trajectory::<f64, 2, 4>::new()).unwrap(), "[]");
+    assert_eq!(
+        serde_json::to_string(&Trajectory::<SVector<f64, 2>, 4>::new()).unwrap(),
+        "[]"
+    );
 }
 
 #[test]
 fn trajectory_read_off_a_link_is_checked() {
     let point = |time: f64| TrajectoryPoint::new(time, Setpoint::hold(Vector2::new(time, 0.0)));
     let out_of_order = serde_json::to_string(&[point(1.0), point(0.5)]).unwrap();
-    let error = serde_json::from_str::<Trajectory<f64, 2, 4>>(&out_of_order).unwrap_err();
+    let error = serde_json::from_str::<Trajectory<SVector<f64, 2>, 4>>(&out_of_order).unwrap_err();
     assert!(
         error.to_string().contains("parameter is outside its valid range"),
         "{error}"
@@ -95,28 +107,28 @@ fn trajectory_read_off_a_link_is_checked() {
 
     // The error names the bad point, so a long upload can be fixed.
     let duplicate = serde_json::to_string(&[point(0.0), point(1.0), point(1.0)]).unwrap();
-    let error = serde_json::from_str::<Trajectory<f64, 2, 4>>(&duplicate).unwrap_err();
+    let error = serde_json::from_str::<Trajectory<SVector<f64, 2>, 4>>(&duplicate).unwrap_err();
     assert!(error.to_string().starts_with("point 2: "), "{error}");
 
     // Plain-data types refuse unknown fields too.
     let extra = r#"[{"time":0.0,"setpoint":{"position":[0.0,0.0],"velocity":[0.0,0.0],"acceleration":[0.0,0.0],"jerk":[0.0,0.0]}}]"#;
-    let error = serde_json::from_str::<Trajectory<f64, 2, 4>>(extra).unwrap_err();
+    let error = serde_json::from_str::<Trajectory<SVector<f64, 2>, 4>>(extra).unwrap_err();
     assert!(error.to_string().contains("unknown field `jerk`"), "{error}");
     let extra =
         r#"[{"time":0.0,"tme":1.0,"setpoint":{"position":[0.0,0.0],"velocity":[0.0,0.0],"acceleration":[0.0,0.0]}}]"#;
-    let error = serde_json::from_str::<Trajectory<f64, 2, 4>>(extra).unwrap_err();
+    let error = serde_json::from_str::<Trajectory<SVector<f64, 2>, 4>>(extra).unwrap_err();
     assert!(error.to_string().contains("unknown field `tme`"), "{error}");
 
     let too_many = serde_json::to_string(&[point(0.0), point(1.0), point(2.0)]).unwrap();
-    let error = serde_json::from_str::<Trajectory<f64, 2, 2>>(&too_many).unwrap_err();
+    let error = serde_json::from_str::<Trajectory<SVector<f64, 2>, 2>>(&too_many).unwrap_err();
     assert!(error.to_string().contains("capacity of 2 exceeded"), "{error}");
 
-    assert!(serde_json::from_str::<Trajectory<f64, 2, 2>>(r#"{"time":0.0}"#).is_err());
+    assert!(serde_json::from_str::<Trajectory<SVector<f64, 2>, 2>>(r#"{"time":0.0}"#).is_err());
 }
 
 #[test]
 fn orientation_setpoint_round_trips_as_xyzw() {
-    let setpoint = OrientationSetpoint::new(
+    let setpoint = Setpoint::new(
         UnitQuaternion::identity(),
         Vector3::new(0.0, 0.0, 0.1),
         Vector3::new(0.0, -0.5, 0.0),
@@ -124,53 +136,50 @@ fn orientation_setpoint_round_trips_as_xyzw() {
     let json = serde_json::to_string(&setpoint).unwrap();
     assert_eq!(
         json,
-        r#"{"orientation":[0.0,0.0,0.0,1.0],"angular_velocity":[0.0,0.0,0.1],"angular_acceleration":[0.0,-0.5,0.0]}"#
+        r#"{"position":[0.0,0.0,0.0,1.0],"velocity":[0.0,0.0,0.1],"acceleration":[0.0,-0.5,0.0]}"#
     );
     assert_eq!(
-        serde_json::from_str::<OrientationSetpoint<f64>>(&json).unwrap(),
+        serde_json::from_str::<Setpoint<UnitQuaternion<f64>>>(&json).unwrap(),
         setpoint
     );
 }
 
 #[test]
-fn orientation_read_off_a_link_is_normalized_or_refused() {
+fn orientation_read_off_a_link_must_be_unit_length() {
     let read = |orientation: &str| {
-        serde_json::from_str::<OrientationSetpoint<f64>>(&format!(
-            r#"{{"orientation":{orientation},"angular_velocity":[0.0,0.0,0.0],"angular_acceleration":[0.0,0.0,0.0]}}"#
+        serde_json::from_str::<Setpoint<UnitQuaternion<f64>>>(&format!(
+            r#"{{"position":{orientation},"velocity":[0.0,0.0,0.0],"acceleration":[0.0,0.0,0.0]}}"#
         ))
     };
-    // A quaternion of norm 2 is read as the rotation it points along, not as a scaling.
-    let setpoint = read("[0.0,0.0,0.0,2.0]").unwrap();
-    assert_eq!(setpoint.orientation, UnitQuaternion::identity());
-    assert_eq!(setpoint.orientation.norm(), 1.0);
-
-    let error = read("[0.0,0.0,0.0,0.0]").unwrap_err();
-    assert!(
-        error.to_string().contains("parameter is outside its valid range"),
-        "{error}"
-    );
-    // Coordinates whose squares would overflow or underflow still normalize exactly: a half
-    // turn about (1, 1, 0), and the identity.
-    let half_turn = read("[1e200,1e200,0.0,0.0]").unwrap().orientation;
-    assert!((half_turn.norm() - 1.0).abs() <= f64::EPSILON, "{half_turn}");
-    assert!(
-        half_turn.angle_to(&UnitQuaternion::from_scaled_axis(
-            Vector3::new(1.0, 1.0, 0.0).normalize() * core::f64::consts::PI
-        )) < 1e-15
-    );
-    for tiny in ["[0.0,0.0,0.0,3e-161]", "[0.0,0.0,0.0,1e-200]", "[0.0,0.0,0.0,5e-324]"] {
-        assert_eq!(read(tiny).unwrap().orientation, UnitQuaternion::identity(), "{tiny}");
+    // A quaternion that is not unit length would scale every vector it rotates: refused, not
+    // normalized, exactly as a segment's constructor refuses it.
+    for stretched in [
+        "[0.0,0.0,0.0,2.0]",
+        "[0.0,0.0,0.0,0.0]",
+        "[1e200,1e200,0.0,0.0]",
+        "[0.0,0.0,0.0,5e-324]",
+        "[0.0,0.0,0.0,1e308]",
+    ] {
+        let error = read(stretched).unwrap_err();
+        assert!(
+            error.to_string().contains("parameter is outside its valid range"),
+            "{stretched}: {error}"
+        );
     }
+    // Within the tolerance of a long chain of products, it is read exactly as written.
+    let drifted = read("[0.0,0.0,0.0,1.000000001]").unwrap();
+    assert_eq!(drifted.position.w, 1.000_000_001);
     assert!(read("[0.0,0.0,1.0]").is_err());
 
-    let extra = r#"{"orientation":[0.0,0.0,0.0,1.0],"angular_velocity":[0.0,0.0,0.0],"angular_acceleration":[0.0,0.0,0.0],"angular_jerk":[0.0,0.0,0.0]}"#;
-    let error = serde_json::from_str::<OrientationSetpoint<f64>>(extra).unwrap_err();
-    assert!(error.to_string().contains("unknown field `angular_jerk`"), "{error}");
+    let extra =
+        r#"{"position":[0.0,0.0,0.0,1.0],"velocity":[0.0,0.0,0.0],"acceleration":[0.0,0.0,0.0],"jerk":[0.0,0.0,0.0]}"#;
+    let error = serde_json::from_str::<Setpoint<UnitQuaternion<f64>>>(extra).unwrap_err();
+    assert!(error.to_string().contains("unknown field `jerk`"), "{error}");
 }
 
 #[test]
 fn mission_is_a_sequence_of_waypoints_and_round_trips() {
-    let mission = Mission::<f64, 2, 4>::from_waypoints(&[
+    let mission = Mission::<SVector<f64, 2>, 4>::from_waypoints(&[
         Waypoint::builder(Vector2::new(10.0, 0.0), 0.5)
             .hold_time(2.0)
             .build()
@@ -180,8 +189,14 @@ fn mission_is_a_sequence_of_waypoints_and_round_trips() {
     .unwrap();
     let json = serde_json::to_string(&mission).unwrap();
     assert!(json.starts_with(r#"[{"configuration":[10.0,0.0],"#), "{json}");
-    assert_eq!(serde_json::from_str::<Mission<f64, 2, 4>>(&json).unwrap(), mission);
-    assert_eq!(serde_json::to_string(&Mission::<f64, 2, 4>::new()).unwrap(), "[]");
+    assert_eq!(
+        serde_json::from_str::<Mission<SVector<f64, 2>, 4>>(&json).unwrap(),
+        mission
+    );
+    assert_eq!(
+        serde_json::to_string(&Mission::<SVector<f64, 2>, 4>::new()).unwrap(),
+        "[]"
+    );
 
     assert_eq!(
         serde_json::to_string(&SwitchingRule::AcceptanceRadiusOrLegPlane).unwrap(),
@@ -199,32 +214,35 @@ fn mission_read_off_a_link_is_checked() {
     // Every waypoint is checked through its builder.
     let bad_radius =
         r#"[{"configuration":[0.0,0.0],"acceptance_radius":1.0},{"configuration":[1.0,0.0],"acceptance_radius":0.0}]"#;
-    let error = serde_json::from_str::<Mission<f64, 2, 4>>(bad_radius).unwrap_err();
+    let error = serde_json::from_str::<Mission<SVector<f64, 2>, 4>>(bad_radius).unwrap_err();
     assert!(
         error.to_string().contains("parameter is outside its valid range"),
         "{error}"
     );
     let misspelled = r#"[{"configuration":[0.0,0.0],"acceptance_radius":1.0,"hold_tme":5.0}]"#;
-    let error = serde_json::from_str::<Mission<f64, 2, 4>>(misspelled).unwrap_err();
+    let error = serde_json::from_str::<Mission<SVector<f64, 2>, 4>>(misspelled).unwrap_err();
     assert!(error.to_string().contains("unknown field `hold_tme`"), "{error}");
 
     // The capacity is checked, and the error names the waypoint that didn't fit.
     let waypoint = Waypoint::new(Vector2::new(1.0, 2.0), 0.1).unwrap();
     let too_many = serde_json::to_string(&[waypoint; 3]).unwrap();
-    let error = serde_json::from_str::<Mission<f64, 2, 2>>(&too_many).unwrap_err();
+    let error = serde_json::from_str::<Mission<SVector<f64, 2>, 2>>(&too_many).unwrap_err();
     assert!(
         error.to_string().starts_with("waypoint 2: capacity of 2 exceeded"),
         "{error}"
     );
 
-    assert!(serde_json::from_str::<Mission<f64, 2, 2>>(r#"{"configuration":[0.0,0.0]}"#).is_err());
+    assert!(serde_json::from_str::<Mission<SVector<f64, 2>, 2>>(r#"{"configuration":[0.0,0.0]}"#).is_err());
 }
 
 #[test]
 fn works_in_f32() {
     let waypoint = Waypoint::new(SVector::<f32, 6>::repeat(0.25), 0.01).unwrap();
     let json = serde_json::to_string(&waypoint).unwrap();
-    assert_eq!(serde_json::from_str::<Waypoint<f32, 6>>(&json).unwrap(), waypoint);
+    assert_eq!(
+        serde_json::from_str::<Waypoint<SVector<f32, 6>>>(&json).unwrap(),
+        waypoint
+    );
 }
 
 proptest! {
@@ -234,19 +252,17 @@ proptest! {
     fn any_trajectory_round_trips(
         samples in proptest::collection::vec((0.0..1.0e3_f64, finite_vector(), finite_vector()), 0..8),
     ) {
-        let mut trajectory = Trajectory::<f64, 3, 8>::new();
+        let mut trajectory = Trajectory::<SVector<f64, 3>, 8>::new();
         let mut time = 0.0;
         for (gap, position, velocity) in samples {
             time += gap + 1e-3;
             trajectory.push(TrajectoryPoint::new(time, Setpoint::new(position, velocity, SVector::zeros()))).unwrap();
         }
         let json = serde_json::to_string(&trajectory).unwrap();
-        prop_assert_eq!(serde_json::from_str::<Trajectory<f64, 3, 8>>(&json).unwrap(), trajectory);
+        prop_assert_eq!(serde_json::from_str::<Trajectory<SVector<f64, 3>, 8>>(&json).unwrap(), trajectory);
     }
 
-    /// Any orientation setpoint reads back with its vectors bit for bit, and its orientation
-    /// within an ulp: renormalizing a quaternion whose norm rounds to $1 \pm \epsilon$ may move
-    /// its last bit.
+    /// Any orientation setpoint reads back bit for bit.
     #[test]
     fn any_orientation_setpoint_round_trips(
         axis in finite_vector().prop_filter("a rotation axis", |axis| axis.norm() > 1e-3),
@@ -255,12 +271,10 @@ proptest! {
         angular_acceleration in finite_vector(),
     ) {
         let orientation = UnitQuaternion::from_axis_angle(&Unit::new_normalize(axis), angle);
-        let setpoint = OrientationSetpoint::new(orientation, angular_velocity, angular_acceleration);
+        let setpoint = Setpoint::new(orientation, angular_velocity, angular_acceleration);
         let json = serde_json::to_string(&setpoint).unwrap();
-        let read = serde_json::from_str::<OrientationSetpoint<f64>>(&json).unwrap();
-        prop_assert_eq!(read.angular_velocity, setpoint.angular_velocity);
-        prop_assert_eq!(read.angular_acceleration, setpoint.angular_acceleration);
-        prop_assert!((read.orientation.coords - setpoint.orientation.coords).amax() <= f64::EPSILON);
+        let read = serde_json::from_str::<Setpoint<UnitQuaternion<f64>>>(&json).unwrap();
+        prop_assert_eq!(read, setpoint);
     }
 
     /// Any mission reads back bit for bit, optional fields included.
@@ -271,7 +285,7 @@ proptest! {
             0..8,
         ),
     ) {
-        let mut mission = Mission::<f64, 3, 8>::new();
+        let mut mission = Mission::<SVector<f64, 3>, 8>::new();
         for (configuration, radius, speed, hold_time) in waypoints {
             let mut builder = Waypoint::builder(configuration, radius).hold_time(hold_time);
             if let Some(speed) = speed {
@@ -280,6 +294,6 @@ proptest! {
             mission.push(builder.build().unwrap()).unwrap();
         }
         let json = serde_json::to_string(&mission).unwrap();
-        prop_assert_eq!(serde_json::from_str::<Mission<f64, 3, 8>>(&json).unwrap(), mission);
+        prop_assert_eq!(serde_json::from_str::<Mission<SVector<f64, 3>, 8>>(&json).unwrap(), mission);
     }
 }

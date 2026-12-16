@@ -7,15 +7,19 @@
 //! reached once $q$ is inside its acceptance radius,
 //!
 //! ```math
-//! \lVert q - q_i \rVert \le R_i,
+//! \lVert q \boxminus q_i \rVert \le R_i,
 //! ```
 //!
 //! or, under [`SwitchingRule::AcceptanceRadiusOrLegPlane`], once $q$ is past the plane through
 //! $q_i$ normal to the leg:
 //!
 //! ```math
-//! (q - q_i) \cdot (q_i - p_i) \ge 0.
+//! (q \boxminus q_i) \cdot \left( -(p_i \boxminus q_i) \right) \ge 0,
 //! ```
+//!
+//! which for a vector is $(q - q_i) \cdot (q_i - p_i) \ge 0$. Waypoints live in any
+//! [`Configuration`] space, so a mission of orientations works the same way, with radii in
+//! radians.
 //!
 //! The sequencer then holds for the waypoint's hold time $t_h$, counted from the update that
 //! reached it whatever the configuration does meanwhile, and starts the next leg. After the last
@@ -36,7 +40,7 @@
 //! use nalgebra::Vector2;
 //! use orientate::{Guidance, GuidanceError, Mission, Progress, Sequencer, SwitchingRule, Waypoint};
 //!
-//! let mission = Mission::<f64, 2, 8>::from_waypoints(&[
+//! let mission = Mission::<Vector2<f64>, 8>::from_waypoints(&[
 //!     Waypoint::builder(Vector2::new(10.0, 0.0), 0.5).hold_time(2.0).build()?,
 //!     Waypoint::new(Vector2::new(10.0, 10.0), 0.5)?,
 //! ])?;
@@ -59,12 +63,13 @@
 //! # Ok::<(), GuidanceError>(())
 //! ```
 
-use nalgebra::{RealField, SVector};
+use nalgebra::RealField;
 
+use crate::configuration::{Configuration, TangentOperations};
 use crate::reference::compensated_sum;
 use crate::storage::FixedVec;
 use crate::time_scaling::constant;
-use crate::validate::{finite_vector, positive};
+use crate::validate::{positive, valid_configuration};
 use crate::{Guidance, GuidanceError, Waypoint};
 
 /// Up to `CAP` waypoints, in the order to reach them, stored inline.
@@ -88,23 +93,23 @@ use crate::{Guidance, GuidanceError, Waypoint};
 ///     Waypoint::new(Vector3::new(0.0, 0.0, -10.0), 1.0)?,
 ///     Waypoint::new(Vector3::new(50.0, 0.0, -10.0), 1.0)?,
 /// ];
-/// let mission = Mission::<f64, 3, 16>::from_waypoints(&waypoints)?;
+/// let mission = Mission::<Vector3<f64>, 16>::from_waypoints(&waypoints)?;
 /// assert_eq!(mission.len(), 2);
 /// assert_eq!(mission.waypoints(), &waypoints);
 /// # Ok::<(), GuidanceError>(())
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Mission<T: RealField + Copy, const N: usize, const CAP: usize> {
-    waypoints: FixedVec<Waypoint<T, N>, CAP>,
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mission<C: Configuration, const CAP: usize> {
+    waypoints: FixedVec<Waypoint<C>, CAP>,
 }
 
-impl<T: RealField + Copy, const N: usize, const CAP: usize> Default for Mission<T, N, CAP> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Default for Mission<C, CAP> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<T: RealField + Copy, const N: usize, const CAP: usize> Mission<T, N, CAP> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Mission<C, CAP> {
     /// Creates an empty mission.
     ///
     /// # Returns
@@ -114,9 +119,10 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Mission<T, N, CAP> {
     /// # Examples
     ///
     /// ```
+    /// use nalgebra::Vector6;
     /// use orientate::Mission;
     ///
-    /// let mission = Mission::<f32, 6, 32>::new();
+    /// let mission = Mission::<Vector6<f32>, 32>::new();
     /// assert!(mission.is_empty());
     /// assert_eq!(mission.capacity(), 32);
     /// ```
@@ -148,12 +154,12 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Mission<T, N, CAP> {
     ///
     /// let waypoint = Waypoint::new(Vector1::new(1.0), 0.1)?;
     /// assert_eq!(
-    ///     Mission::<f64, 1, 2>::from_waypoints(&[waypoint; 3]),
+    ///     Mission::<Vector1<f64>, 2>::from_waypoints(&[waypoint; 3]),
     ///     Err(GuidanceError::CapacityExceeded { capacity: 2 }),
     /// );
     /// # Ok::<(), GuidanceError>(())
     /// ```
-    pub fn from_waypoints(waypoints: &[Waypoint<T, N>]) -> Result<Self, GuidanceError> {
+    pub fn from_waypoints(waypoints: &[Waypoint<C>]) -> Result<Self, GuidanceError> {
         let mut mission = Self::new();
         for waypoint in waypoints {
             mission.push(*waypoint)?;
@@ -182,7 +188,7 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Mission<T, N, CAP> {
     /// use nalgebra::Vector2;
     /// use orientate::{GuidanceError, Mission, Waypoint};
     ///
-    /// let mut mission = Mission::<f64, 2, 1>::new();
+    /// let mut mission = Mission::<Vector2<f64>, 1>::new();
     /// mission.push(Waypoint::new(Vector2::new(1.0, 0.0), 0.5)?)?;
     /// assert_eq!(
     ///     mission.push(Waypoint::new(Vector2::new(2.0, 0.0), 0.5)?),
@@ -190,7 +196,7 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Mission<T, N, CAP> {
     /// );
     /// # Ok::<(), GuidanceError>(())
     /// ```
-    pub fn push(&mut self, waypoint: Waypoint<T, N>) -> Result<(), GuidanceError> {
+    pub fn push(&mut self, waypoint: Waypoint<C>) -> Result<(), GuidanceError> {
         self.waypoints.push(waypoint)
     }
 
@@ -203,11 +209,12 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Mission<T, N, CAP> {
     /// # Examples
     ///
     /// ```
+    /// use nalgebra::Vector2;
     /// use orientate::Mission;
     ///
-    /// assert!(Mission::<f64, 2, 4>::new().waypoints().is_empty());
+    /// assert!(Mission::<Vector2<f64>, 4>::new().waypoints().is_empty());
     /// ```
-    pub fn waypoints(&self) -> &[Waypoint<T, N>] {
+    pub fn waypoints(&self) -> &[Waypoint<C>] {
         self.waypoints.as_slice()
     }
 
@@ -220,9 +227,10 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Mission<T, N, CAP> {
     /// # Examples
     ///
     /// ```
+    /// use nalgebra::Vector2;
     /// use orientate::Mission;
     ///
-    /// assert_eq!(Mission::<f64, 2, 4>::new().len(), 0);
+    /// assert_eq!(Mission::<Vector2<f64>, 4>::new().len(), 0);
     /// ```
     pub fn len(&self) -> usize {
         self.waypoints.as_slice().len()
@@ -237,9 +245,10 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Mission<T, N, CAP> {
     /// # Examples
     ///
     /// ```
+    /// use nalgebra::Vector2;
     /// use orientate::Mission;
     ///
-    /// assert!(Mission::<f64, 2, 4>::new().is_empty());
+    /// assert!(Mission::<Vector2<f64>, 4>::new().is_empty());
     /// ```
     pub fn is_empty(&self) -> bool {
         self.waypoints.as_slice().is_empty()
@@ -254,9 +263,10 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Mission<T, N, CAP> {
     /// # Examples
     ///
     /// ```
+    /// use nalgebra::Vector2;
     /// use orientate::Mission;
     ///
-    /// assert_eq!(Mission::<f64, 2, 4>::new().capacity(), 4);
+    /// assert_eq!(Mission::<Vector2<f64>, 4>::new().capacity(), 4);
     /// ```
     pub const fn capacity(&self) -> usize {
         CAP
@@ -270,7 +280,7 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Mission<T, N, CAP> {
     /// use nalgebra::Vector1;
     /// use orientate::{GuidanceError, Mission, Waypoint};
     ///
-    /// let mut mission = Mission::<f64, 1, 4>::from_waypoints(&[Waypoint::new(Vector1::new(1.0), 0.1)?])?;
+    /// let mut mission = Mission::<Vector1<f64>, 4>::from_waypoints(&[Waypoint::new(Vector1::new(1.0), 0.1)?])?;
     /// mission.clear();
     /// assert!(mission.is_empty());
     /// # Ok::<(), GuidanceError>(())
@@ -282,9 +292,10 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Mission<T, N, CAP> {
 
 /// Writes the stored waypoints as a sequence.
 #[cfg(feature = "serde")]
-impl<T, const N: usize, const CAP: usize> serde::Serialize for Mission<T, N, CAP>
+impl<C, const CAP: usize> serde::Serialize for Mission<C, CAP>
 where
-    T: RealField + Copy + serde::Serialize,
+    C: Configuration + serde::Serialize,
+    C::Scalar: serde::Serialize,
 {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.waypoints().serialize(serializer)
@@ -293,9 +304,10 @@ where
 
 /// Reads a sequence of waypoints, pushing each one so the capacity is checked.
 #[cfg(feature = "serde")]
-impl<'de, T, const N: usize, const CAP: usize> serde::Deserialize<'de> for Mission<T, N, CAP>
+impl<'de, C, const CAP: usize> serde::Deserialize<'de> for Mission<C, CAP>
 where
-    T: RealField + Copy + serde::Deserialize<'de>,
+    C: Configuration + serde::Deserialize<'de>,
+    C::Scalar: serde::Deserialize<'de>,
 {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         deserializer.deserialize_seq(MissionVisitor(core::marker::PhantomData))
@@ -305,14 +317,15 @@ where
 /// Builds a [`Mission`] from a serialized sequence without allocating.
 #[cfg(feature = "serde")]
 #[derive(Debug)]
-struct MissionVisitor<T, const N: usize, const CAP: usize>(core::marker::PhantomData<T>);
+struct MissionVisitor<C, const CAP: usize>(core::marker::PhantomData<C>);
 
 #[cfg(feature = "serde")]
-impl<'de, T, const N: usize, const CAP: usize> serde::de::Visitor<'de> for MissionVisitor<T, N, CAP>
+impl<'de, C, const CAP: usize> serde::de::Visitor<'de> for MissionVisitor<C, CAP>
 where
-    T: RealField + Copy + serde::Deserialize<'de>,
+    C: Configuration + serde::Deserialize<'de>,
+    C::Scalar: serde::Deserialize<'de>,
 {
-    type Value = Mission<T, N, CAP>;
+    type Value = Mission<C, CAP>;
 
     fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(formatter, "at most {CAP} waypoints")
@@ -343,7 +356,7 @@ where
 /// use nalgebra::Vector2;
 /// use orientate::{Guidance, GuidanceError, Mission, Progress, Sequencer, SwitchingRule, Waypoint};
 ///
-/// let mission = Mission::<f64, 2, 4>::from_waypoints(&[
+/// let mission = Mission::<Vector2<f64>, 4>::from_waypoints(&[
 ///     Waypoint::new(Vector2::new(10.0, 0.0), 1.0)?,
 ///     Waypoint::new(Vector2::new(20.0, 0.0), 1.0)?,
 /// ])?;
@@ -385,7 +398,7 @@ pub enum SwitchingRule {
 /// use nalgebra::Vector1;
 /// use orientate::{Guidance, GuidanceError, Mission, Progress, Sequencer, SwitchingRule, Waypoint};
 ///
-/// let mission = Mission::<f64, 1, 4>::from_waypoints(&[Waypoint::new(Vector1::new(2.0), 0.1)?])?;
+/// let mission = Mission::<Vector1<f64>, 4>::from_waypoints(&[Waypoint::new(Vector1::new(2.0), 0.1)?])?;
 /// let mut sequencer = Sequencer::new(mission, SwitchingRule::AcceptanceRadius)?;
 /// let progress = sequencer.update(&Vector1::new(0.5), 0.01)?;
 /// assert!(matches!(
@@ -394,8 +407,8 @@ pub enum SwitchingRule {
 /// ));
 /// # Ok::<(), GuidanceError>(())
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Progress<T: RealField + Copy, const N: usize> {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Progress<C: Configuration> {
     /// Moving along leg `index`, from `start` toward `waypoint`.
     Moving {
         /// The index $i$ of the waypoint the leg ends at.
@@ -403,32 +416,32 @@ pub enum Progress<T: RealField + Copy, const N: usize> {
         /// The start of the leg, $p_i$.
         ///
         /// This is the previous waypoint, or the configuration at the first update for leg 0.
-        start: SVector<T, N>,
+        start: C,
         /// The waypoint the leg ends at, $q_i$.
-        waypoint: Waypoint<T, N>,
+        waypoint: Waypoint<C>,
     },
     /// Holding at waypoint `index` until its hold time is up.
     Holding {
         /// The index $i$ of the waypoint being held.
         index: usize,
         /// The waypoint being held, $q_i$.
-        waypoint: Waypoint<T, N>,
+        waypoint: Waypoint<C>,
         /// The time held so far, in seconds, from zero at the update that reached it.
-        elapsed: T,
+        elapsed: C::Scalar,
     },
     /// Every waypoint reached and held: hold at the last one.
     Complete {
         /// The last waypoint of the mission.
-        waypoint: Waypoint<T, N>,
+        waypoint: Waypoint<C>,
     },
     /// Stopped by [`Sequencer::abort`]: hold at the configuration it was given.
     Aborted {
         /// The configuration to hold.
-        configuration: SVector<T, N>,
+        configuration: C,
     },
 }
 
-impl<T: RealField + Copy, const N: usize> Progress<T, N> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy> Progress<C> {
     /// The configuration to move toward or hold at.
     ///
     /// # Returns
@@ -443,12 +456,12 @@ impl<T: RealField + Copy, const N: usize> Progress<T, N> {
     /// use orientate::{Guidance, GuidanceError, Mission, Sequencer, SwitchingRule, Waypoint};
     ///
     /// let goal = Vector2::new(3.0, 4.0);
-    /// let mission = Mission::<f64, 2, 4>::from_waypoints(&[Waypoint::new(goal, 0.1)?])?;
+    /// let mission = Mission::<Vector2<f64>, 4>::from_waypoints(&[Waypoint::new(goal, 0.1)?])?;
     /// let mut sequencer = Sequencer::new(mission, SwitchingRule::AcceptanceRadius)?;
     /// assert_eq!(sequencer.update(&Vector2::zeros(), 0.01)?.target(), &goal);
     /// # Ok::<(), GuidanceError>(())
     /// ```
-    pub const fn target(&self) -> &SVector<T, N> {
+    pub const fn target(&self) -> &C {
         match self {
             Self::Moving { waypoint, .. } | Self::Holding { waypoint, .. } | Self::Complete { waypoint } => {
                 waypoint.configuration()
@@ -460,7 +473,7 @@ impl<T: RealField + Copy, const N: usize> Progress<T, N> {
 
 /// The guidance law that walks a [`Mission`], one leg at a time.
 ///
-/// It reads the configuration $q$ (`State = SVector<T, N>`) and returns its [`Progress`]. The
+/// It reads the configuration $q$ (`State = C`) and returns its [`Progress`]. The
 /// first update after [`Sequencer::new`] or [`Guidance::reset`] starts leg 0 from $q$; each
 /// update then makes every switch the [`SwitchingRule`] and the hold times allow (see the
 /// [module docs](self)). [`Sequencer::abort`] stops the mission until the next reset.
@@ -481,7 +494,7 @@ impl<T: RealField + Copy, const N: usize> Progress<T, N> {
 /// };
 ///
 /// let goal = Vector2::new(1.0, 0.5);
-/// let mission = Mission::<f64, 2, 4>::from_waypoints(&[Waypoint::new(goal, 0.01)?])?;
+/// let mission = Mission::<Vector2<f64>, 4>::from_waypoints(&[Waypoint::new(goal, 0.01)?])?;
 /// let mut sequencer = Sequencer::new(mission, SwitchingRule::AcceptanceRadius)?;
 /// let progress = sequencer.update(&Vector2::zeros(), 0.01)?;
 /// assert!(matches!(progress, Progress::Moving { .. }));
@@ -491,20 +504,20 @@ impl<T: RealField + Copy, const N: usize> Progress<T, N> {
 /// }
 /// # Ok::<(), GuidanceError>(())
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Sequencer<T: RealField + Copy, const N: usize, const CAP: usize> {
-    mission: Mission<T, N, CAP>,
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sequencer<C: Configuration, const CAP: usize> {
+    mission: Mission<C, CAP>,
     /// The first waypoint of `mission`, which `new` checked exists.
-    first_waypoint: Waypoint<T, N>,
+    first_waypoint: Waypoint<C>,
     switching_rule: SwitchingRule,
     /// `None` before the first update after `new` or `reset`.
-    progress: Option<Progress<T, N>>,
+    progress: Option<Progress<C>>,
     /// The rounding error $c$ carried by the hold timer's compensated sum (see
     /// `reference::compensated_sum`), zero when a hold starts.
-    hold_timer_error: T,
+    hold_timer_error: C::Scalar,
 }
 
-impl<T: RealField + Copy, const N: usize, const CAP: usize> Sequencer<T, N, CAP> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Sequencer<C, CAP> {
     /// Creates a sequencer at the start of a mission.
     ///
     /// # Arguments
@@ -523,15 +536,16 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Sequencer<T, N, CAP>
     /// # Examples
     ///
     /// ```
+    /// use nalgebra::Vector2;
     /// use orientate::{GuidanceError, Mission, Sequencer, SwitchingRule};
     ///
-    /// let empty = Mission::<f64, 2, 4>::new();
+    /// let empty = Mission::<Vector2<f64>, 4>::new();
     /// assert_eq!(
     ///     Sequencer::new(empty, SwitchingRule::AcceptanceRadius),
     ///     Err(GuidanceError::InvalidParameter),
     /// );
     /// ```
-    pub fn new(mission: Mission<T, N, CAP>, switching_rule: SwitchingRule) -> Result<Self, GuidanceError> {
+    pub fn new(mission: Mission<C, CAP>, switching_rule: SwitchingRule) -> Result<Self, GuidanceError> {
         let first_waypoint = *mission.waypoints().first().ok_or(GuidanceError::InvalidParameter)?;
         Ok(Self {
             mission,
@@ -554,12 +568,12 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Sequencer<T, N, CAP>
     /// use nalgebra::Vector1;
     /// use orientate::{GuidanceError, Mission, Sequencer, SwitchingRule, Waypoint};
     ///
-    /// let mission = Mission::<f64, 1, 4>::from_waypoints(&[Waypoint::new(Vector1::new(1.0), 0.1)?])?;
+    /// let mission = Mission::<Vector1<f64>, 4>::from_waypoints(&[Waypoint::new(Vector1::new(1.0), 0.1)?])?;
     /// let sequencer = Sequencer::new(mission, SwitchingRule::AcceptanceRadius)?;
     /// assert_eq!(sequencer.mission(), &mission);
     /// # Ok::<(), GuidanceError>(())
     /// ```
-    pub const fn mission(&self) -> &Mission<T, N, CAP> {
+    pub const fn mission(&self) -> &Mission<C, CAP> {
         &self.mission
     }
 
@@ -575,7 +589,7 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Sequencer<T, N, CAP>
     /// use nalgebra::Vector1;
     /// use orientate::{GuidanceError, Mission, Sequencer, SwitchingRule, Waypoint};
     ///
-    /// let mission = Mission::<f64, 1, 4>::from_waypoints(&[Waypoint::new(Vector1::new(1.0), 0.1)?])?;
+    /// let mission = Mission::<Vector1<f64>, 4>::from_waypoints(&[Waypoint::new(Vector1::new(1.0), 0.1)?])?;
     /// let sequencer = Sequencer::new(mission, SwitchingRule::AcceptanceRadiusOrLegPlane)?;
     /// assert_eq!(sequencer.switching_rule(), SwitchingRule::AcceptanceRadiusOrLegPlane);
     /// # Ok::<(), GuidanceError>(())
@@ -597,14 +611,14 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Sequencer<T, N, CAP>
     /// use nalgebra::Vector1;
     /// use orientate::{Guidance, GuidanceError, Mission, Sequencer, SwitchingRule, Waypoint};
     ///
-    /// let mission = Mission::<f64, 1, 4>::from_waypoints(&[Waypoint::new(Vector1::new(1.0), 0.1)?])?;
+    /// let mission = Mission::<Vector1<f64>, 4>::from_waypoints(&[Waypoint::new(Vector1::new(1.0), 0.1)?])?;
     /// let mut sequencer = Sequencer::new(mission, SwitchingRule::AcceptanceRadius)?;
     /// assert_eq!(sequencer.progress(), None);
     /// let progress = sequencer.update(&Vector1::new(0.0), 0.01)?;
     /// assert_eq!(sequencer.progress(), Some(progress));
     /// # Ok::<(), GuidanceError>(())
     /// ```
-    pub const fn progress(&self) -> Option<Progress<T, N>> {
+    pub const fn progress(&self) -> Option<Progress<C>> {
         self.progress
     }
 
@@ -620,7 +634,7 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Sequencer<T, N, CAP>
     /// use nalgebra::Vector1;
     /// use orientate::{Guidance, GuidanceError, Mission, Sequencer, SwitchingRule, Waypoint};
     ///
-    /// let mission = Mission::<f64, 1, 4>::from_waypoints(&[Waypoint::new(Vector1::new(1.0), 0.1)?])?;
+    /// let mission = Mission::<Vector1<f64>, 4>::from_waypoints(&[Waypoint::new(Vector1::new(1.0), 0.1)?])?;
     /// let mut sequencer = Sequencer::new(mission, SwitchingRule::AcceptanceRadius)?;
     /// sequencer.update(&Vector1::new(0.0), 0.01)?;
     /// assert!(!sequencer.is_complete());
@@ -656,7 +670,7 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Sequencer<T, N, CAP>
     /// use nalgebra::Vector1;
     /// use orientate::{Guidance, GuidanceError, Mission, Progress, Sequencer, SwitchingRule, Waypoint};
     ///
-    /// let mission = Mission::<f64, 1, 4>::from_waypoints(&[Waypoint::new(Vector1::new(5.0), 0.1)?])?;
+    /// let mission = Mission::<Vector1<f64>, 4>::from_waypoints(&[Waypoint::new(Vector1::new(5.0), 0.1)?])?;
     /// let mut sequencer = Sequencer::new(mission, SwitchingRule::AcceptanceRadius)?;
     /// sequencer.update(&Vector1::new(0.0), 0.01)?;
     /// sequencer.abort(&Vector1::new(1.5))?;
@@ -666,8 +680,8 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Sequencer<T, N, CAP>
     /// assert!(matches!(sequencer.update(&Vector1::new(2.0), 0.01)?, Progress::Moving { index: 0, .. }));
     /// # Ok::<(), GuidanceError>(())
     /// ```
-    pub fn abort(&mut self, configuration: &SVector<T, N>) -> Result<(), GuidanceError> {
-        finite_vector(configuration)?;
+    pub fn abort(&mut self, configuration: &C) -> Result<(), GuidanceError> {
+        valid_configuration(configuration)?;
         self.progress = Some(Progress::Aborted {
             configuration: *configuration,
         });
@@ -698,7 +712,7 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Sequencer<T, N, CAP>
     ///
     /// let center = Waypoint::builder(Vector2::new(0.0, 0.0), 5.0).hold_time(600.0).build()?;
     /// let next = Waypoint::new(Vector2::new(500.0, 0.0), 5.0)?;
-    /// let mission = Mission::<f64, 2, 4>::from_waypoints(&[center, next])?;
+    /// let mission = Mission::<Vector2<f64>, 4>::from_waypoints(&[center, next])?;
     /// let mut sequencer = Sequencer::new(mission, SwitchingRule::AcceptanceRadius)?;
     /// let orbit = Orbit::new(*center.configuration(), 50.0, Turn::Positive)?;
     /// let mut loiter = Loiter::new(orbit, LoiterLimit::Turns(2.0))?;
@@ -737,12 +751,7 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Sequencer<T, N, CAP>
     ///
     /// The second test, past the plane through $q_i$ normal to the leg, applies only under
     /// [`SwitchingRule::AcceptanceRadiusOrLegPlane`].
-    fn reached(
-        &self,
-        configuration: &SVector<T, N>,
-        start: &SVector<T, N>,
-        waypoint: &Waypoint<T, N>,
-    ) -> Result<bool, GuidanceError> {
+    fn reached(&self, configuration: &C, start: &C, waypoint: &Waypoint<C>) -> Result<bool, GuidanceError> {
         Ok(waypoint.is_reached(configuration)?
             || (self.switching_rule == SwitchingRule::AcceptanceRadiusOrLegPlane
                 && passed_leg_plane(configuration, start, waypoint.configuration())))
@@ -750,7 +759,7 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Sequencer<T, N, CAP>
 
     /// The progress once the waypoint at `index` has been reached and held: the next leg, or
     /// complete after the last waypoint.
-    fn after(&self, index: usize, waypoint: Waypoint<T, N>) -> Progress<T, N> {
+    fn after(&self, index: usize, waypoint: Waypoint<C>) -> Progress<C> {
         let next_index = index.saturating_add(1);
         self.mission
             .waypoints()
@@ -763,18 +772,18 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Sequencer<T, N, CAP>
     }
 }
 
-impl<T: RealField + Copy, const N: usize, const CAP: usize> Guidance for Sequencer<T, N, CAP> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Guidance for Sequencer<C, CAP> {
     type Scalar = T;
-    type State = SVector<T, N>;
-    type Setpoint = Progress<T, N>;
+    type State = C;
+    type Setpoint = Progress<C>;
 
     /// Advances the hold timer by $\Delta t_k$ (a compensated sum, so a long hold in `f32` neither
     /// drifts nor stalls), then makes every switch that the configuration and the hold times
     /// allow, and returns the progress. Each switch moves to a later
     /// waypoint, a hold, or the end, so the loop runs at most $2n + 1$ times. The progress is
     /// committed only once every check has passed.
-    fn update(&mut self, configuration: &SVector<T, N>, time_step: T) -> Result<Progress<T, N>, GuidanceError> {
-        finite_vector(configuration)?;
+    fn update(&mut self, configuration: &C, time_step: T) -> Result<Progress<C>, GuidanceError> {
+        valid_configuration(configuration)?;
         let time_step = positive(time_step)?;
         let mut hold_timer_error = self.hold_timer_error;
         let mut progress = match self.progress {
@@ -834,20 +843,21 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Guidance for Sequenc
 /// `start`.
 ///
 /// ```math
-/// (q - q_i) \cdot (q_i - p_i) \ge 0
+/// (q \boxminus q_i) \cdot \left( -(p_i \boxminus q_i) \right) \ge 0
 /// ```
 ///
-/// Only the sign matters. Each difference is taken directly, which is exact for subnormals, or of
-/// halved vectors if it would overflow (see [`sign_safe_difference`]), and each is divided by
-/// its largest component before the dot product, which then can't overflow either. A
-/// zero-length leg has no plane, so nothing is past it.
-fn passed_leg_plane<T: RealField + Copy, const N: usize>(
-    configuration: &SVector<T, N>,
-    start: &SVector<T, N>,
-    waypoint: &SVector<T, N>,
+/// Both tangent vectors are at $q_i$; for a vector this is $(q - q_i) \cdot (q_i - p_i)$. Only
+/// the sign matters. Each difference is taken directly, which is exact for subnormals, or
+/// halved if it would overflow (see [`sign_safe_difference`]), and each is divided by its
+/// largest component before the dot product, which then can't overflow either. A zero-length
+/// leg has no plane, so nothing is past it.
+fn passed_leg_plane<C: Configuration<Scalar = T>, T: RealField + Copy>(
+    configuration: &C,
+    start: &C,
+    waypoint: &C,
 ) -> bool {
-    let leg = sign_safe_difference(waypoint, start);
-    let leg_scale = leg.amax();
+    let leg_back = sign_safe_difference(start, waypoint);
+    let leg_scale = leg_back.amax();
     if leg_scale == T::zero() {
         return false;
     }
@@ -856,27 +866,27 @@ fn passed_leg_plane<T: RealField + Copy, const N: usize>(
     if offset_scale == T::zero() {
         return true;
     }
-    offset.unscale(offset_scale).dot(&leg.unscale(leg_scale)) >= T::zero()
+    offset.unscale(offset_scale).dot(&leg_back.unscale(leg_scale)) <= T::zero()
 }
 
-/// The difference $a - b$, or a vector with the same signs if that overflows.
+/// The difference $q \boxminus q_i$, or a positive multiple of it if that overflows.
 ///
 /// ```math
-/// a - b \quad \text{if finite, else} \quad \tfrac{1}{2} a - \tfrac{1}{2} b
+/// q \boxminus q_i \quad \text{if finite, else} \quad m \boxminus q_i, \quad
+/// m = q_i \boxplus \tfrac{1}{2} (q \boxminus q_i)
 /// ```
 ///
-/// The direct difference is exact for subnormals, where halving first would round away their
-/// last bit; the halved one can't overflow for finite inputs.
-fn sign_safe_difference<T: RealField + Copy, const N: usize>(
-    minuend: &SVector<T, N>,
-    subtrahend: &SVector<T, N>,
-) -> SVector<T, N> {
-    let difference = minuend - subtrahend;
-    if finite_vector(&difference).is_ok() {
+/// The midpoint $m$ comes from [`Configuration::interpolate`]: for a vector,
+/// $\tfrac{1}{2} q + \tfrac{1}{2} q_i$, which can't overflow for finite inputs, so
+/// $m - q_i$ has the signs of $q - q_i$. The direct difference is exact for subnormals, where
+/// halving first would round away their last bit.
+fn sign_safe_difference<C: Configuration>(configuration: &C, base: &C) -> C::Tangent {
+    let difference = configuration.difference(base);
+    if difference.is_finite() {
         difference
     } else {
-        let half = constant::<T>(0.5);
-        minuend.scale(half) - subtrahend.scale(half)
+        base.interpolate(configuration, constant::<C::Scalar>(0.5))
+            .difference(base)
     }
 }
 
@@ -887,7 +897,7 @@ mod tests {
     use nalgebra::{SVector, Vector2};
 
     /// Three corners of a 10 m square, each reached within 1 m.
-    fn square(switching_rule: SwitchingRule) -> Sequencer<f64, 2, 8> {
+    fn square(switching_rule: SwitchingRule) -> Sequencer<SVector<f64, 2>, 8> {
         let corners = [
             Vector2::new(10.0, 0.0),
             Vector2::new(10.0, 10.0),
@@ -900,7 +910,7 @@ mod tests {
         Sequencer::new(mission, switching_rule).unwrap()
     }
 
-    fn index(progress: Progress<f64, 2>) -> Option<usize> {
+    fn index(progress: Progress<SVector<f64, 2>>) -> Option<usize> {
         match progress {
             Progress::Moving { index, .. } | Progress::Holding { index, .. } => Some(index),
             Progress::Complete { .. } | Progress::Aborted { .. } => None,
@@ -969,7 +979,7 @@ mod tests {
                 .unwrap(),
             Waypoint::new(Vector2::new(2.0, 0.0), 0.1).unwrap(),
         ];
-        let mission = Mission::<f64, 2, 2>::from_waypoints(&waypoints).unwrap();
+        let mission = Mission::<SVector<f64, 2>, 2>::from_waypoints(&waypoints).unwrap();
         let mut sequencer = Sequencer::new(mission, SwitchingRule::AcceptanceRadius).unwrap();
         sequencer.update(&Vector2::zeros(), 0.1).unwrap();
         let at = Vector2::new(1.0, 0.0);
@@ -1008,7 +1018,7 @@ mod tests {
                 .unwrap(),
             Waypoint::new(Vector2::new(0.4, 0.0), 0.5).unwrap(),
         ];
-        let mission = Mission::<f64, 2, 4>::from_waypoints(&waypoints).unwrap();
+        let mission = Mission::<SVector<f64, 2>, 4>::from_waypoints(&waypoints).unwrap();
         let mut sequencer = Sequencer::new(mission, SwitchingRule::AcceptanceRadius).unwrap();
         // Inside every radius at once: pass the first two, stop to hold at the third.
         let first = sequencer.update(&Vector2::zeros(), 0.1).unwrap();
@@ -1053,7 +1063,8 @@ mod tests {
         let held =
             |configuration: Vector2<f64>| Waypoint::builder(configuration, 1.0).hold_time(100.0).build().unwrap();
         let mission =
-            Mission::<f64, 2, 4>::from_waypoints(&[held(Vector2::zeros()), held(Vector2::new(10.0, 0.0))]).unwrap();
+            Mission::<SVector<f64, 2>, 4>::from_waypoints(&[held(Vector2::zeros()), held(Vector2::new(10.0, 0.0))])
+                .unwrap();
         let mut sequencer = Sequencer::new(mission, SwitchingRule::AcceptanceRadius).unwrap();
         // Before the first update there is nothing to end.
         assert!(!sequencer.end_hold());
@@ -1099,7 +1110,7 @@ mod tests {
         ];
         // Before the first update, while moving, while holding, once complete, once aborted.
         let waypoints = sequencer.mission().waypoints().to_vec();
-        let mut holding = Mission::<f64, 2, 8>::new();
+        let mut holding = Mission::<SVector<f64, 2>, 8>::new();
         holding
             .push(Waypoint::builder(Vector2::zeros(), 1.0).hold_time(1.0).build().unwrap())
             .unwrap();
@@ -1130,7 +1141,7 @@ mod tests {
     fn a_zero_length_leg_is_reached_by_its_radius_alone() {
         let corner = Vector2::new(10.0, 0.0);
         let waypoints = [Waypoint::new(corner, 1.0).unwrap(), Waypoint::new(corner, 1.0).unwrap()];
-        let mission = Mission::<f64, 2, 2>::from_waypoints(&waypoints).unwrap();
+        let mission = Mission::<SVector<f64, 2>, 2>::from_waypoints(&waypoints).unwrap();
         let mut sequencer = Sequencer::new(mission, SwitchingRule::AcceptanceRadiusOrLegPlane).unwrap();
         sequencer.update(&Vector2::zeros(), 0.1).unwrap();
         // Past the first leg's plane, far from the corner: leg 1 has no plane to pass.
@@ -1183,7 +1194,7 @@ mod tests {
                 .unwrap(),
             Waypoint::new(Vector2::new(2.0, 0.0), 0.1).unwrap(),
         ];
-        let mission = Mission::<f32, 2, 2>::from_waypoints(&waypoints).unwrap();
+        let mission = Mission::<SVector<f32, 2>, 2>::from_waypoints(&waypoints).unwrap();
         let mut sequencer = Sequencer::new(mission, SwitchingRule::AcceptanceRadius).unwrap();
         let at = Vector2::new(1.0, 0.0);
         assert!(matches!(
@@ -1202,11 +1213,11 @@ mod tests {
     #[test]
     fn empty_missions_are_refused_and_full_ones_report_their_capacity() {
         assert_eq!(
-            Sequencer::new(Mission::<f64, 2, 4>::new(), SwitchingRule::AcceptanceRadius),
+            Sequencer::new(Mission::<SVector<f64, 2>, 4>::new(), SwitchingRule::AcceptanceRadius),
             Err(GuidanceError::InvalidParameter)
         );
         let waypoint = Waypoint::new(Vector2::new(1.0, 2.0), 0.5).unwrap();
-        let mut mission = Mission::<f64, 2, 2>::default();
+        let mut mission = Mission::<SVector<f64, 2>, 2>::default();
         mission.push(waypoint).unwrap();
         mission.push(waypoint).unwrap();
         let full = mission;
@@ -1220,7 +1231,7 @@ mod tests {
         assert!(mission.is_empty());
         assert_eq!(mission, Mission::new());
         assert_eq!(
-            Mission::<f64, 2, 0>::from_waypoints(&[waypoint]),
+            Mission::<SVector<f64, 2>, 0>::from_waypoints(&[waypoint]),
             Err(GuidanceError::CapacityExceeded { capacity: 0 })
         );
     }
@@ -1234,7 +1245,7 @@ mod tests {
                 .build()
                 .unwrap(),
         ];
-        let mission = Mission::<f32, 6, 4>::from_waypoints(&waypoints).unwrap();
+        let mission = Mission::<SVector<f32, 6>, 4>::from_waypoints(&waypoints).unwrap();
         let mut sequencer = Sequencer::new(mission, SwitchingRule::AcceptanceRadiusOrLegPlane).unwrap();
         assert_eq!(sequencer.switching_rule(), SwitchingRule::AcceptanceRadiusOrLegPlane);
         sequencer.update(&SVector::zeros(), 0.25).unwrap();

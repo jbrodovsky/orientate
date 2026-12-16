@@ -481,7 +481,7 @@ impl<T: RealField + Copy, const N: usize> LimitMetrics<T, N> {
     /// assert_eq!(metrics.samples(), 1);
     /// # Ok::<(), GuidanceError>(())
     /// ```
-    pub fn record(&mut self, sample: &Setpoint<T, N>) -> Result<(), GuidanceError> {
+    pub fn record(&mut self, sample: &Setpoint<SVector<T, N>>) -> Result<(), GuidanceError> {
         if !sample.is_finite() {
             return Err(GuidanceError::NonFinite);
         }
@@ -855,7 +855,7 @@ impl<T: RealField + Copy> CrossTrackMetrics<T> {
 /// use orientate::{Guidance, GuidanceError, Mission, Sequencer, SwitchingRule, Waypoint};
 /// use orientate_examples::metrics::WaypointTimes;
 ///
-/// let mission = Mission::<f64, 1, 4>::from_waypoints(&[
+/// let mission = Mission::<Vector1<f64>, 4>::from_waypoints(&[
 ///     Waypoint::new(Vector1::new(1.0), 0.1)?,
 ///     Waypoint::new(Vector1::new(2.0), 0.1)?,
 /// ])?;
@@ -929,7 +929,7 @@ impl<T: RealField + Copy> WaypointTimes<T> {
     /// assert_eq!(times.record(f64::NAN, &Progress::Complete { waypoint }), Err(GuidanceError::NonFinite));
     /// # Ok::<(), GuidanceError>(())
     /// ```
-    pub fn record<const N: usize>(&mut self, time: T, progress: &Progress<T, N>) -> Result<(), GuidanceError> {
+    pub fn record<const N: usize>(&mut self, time: T, progress: &Progress<SVector<T, N>>) -> Result<(), GuidanceError> {
         if !time.is_finite() {
             return Err(GuidanceError::NonFinite);
         }

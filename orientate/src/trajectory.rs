@@ -1,4 +1,4 @@
-//! Time-parameterized trajectories in an $N$-dimensional configuration space.
+//! Time-parameterized trajectories in any [`Configuration`] space.
 //!
 //! A [`Trajectory`] is a fixed-capacity sequence of [`TrajectoryPoint`]s, each a time $t_k$ and
 //! a [`Setpoint`] (position, velocity, acceleration), with strictly increasing times. It is the
@@ -16,7 +16,7 @@
 //! use nalgebra::Vector2;
 //! use orientate::{GuidanceError, Setpoint, Trajectory, TrajectoryPoint};
 //!
-//! let mut trajectory = Trajectory::<f64, 2, 8>::new();
+//! let mut trajectory = Trajectory::<Vector2<f64>, 8>::new();
 //! trajectory.push(TrajectoryPoint::new(0.0, Setpoint::hold(Vector2::zeros())))?;
 //! trajectory.push(TrajectoryPoint::new(2.0, Setpoint::hold(Vector2::new(1.0, 1.0))))?;
 //! assert_eq!(trajectory.duration(), Some(2.0));
@@ -25,6 +25,7 @@
 
 use nalgebra::{RealField, SVector};
 
+use crate::configuration::Configuration;
 use crate::reference::Reference;
 use crate::storage::FixedVec;
 use crate::time_scaling::constant;
@@ -42,17 +43,27 @@ use crate::{GuidanceError, Setpoint};
 /// let point = TrajectoryPoint::new(0.5, Setpoint::hold(Vector1::new(2.0)));
 /// assert_eq!(point.time, 0.5);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
-pub struct TrajectoryPoint<T: RealField + Copy, const N: usize> {
+#[cfg_attr(
+    feature = "serde",
+    serde(
+        deny_unknown_fields,
+        bound(
+            serialize = "C: serde::Serialize, C::Scalar: serde::Serialize, C::Tangent: serde::Serialize",
+            deserialize = "C: serde::Deserialize<'de>, C::Scalar: serde::Deserialize<'de>, \
+                           C::Tangent: serde::Deserialize<'de>"
+        )
+    )
+)]
+pub struct TrajectoryPoint<C: Configuration> {
     /// The time $t_k$ of the sample, in seconds.
-    pub time: T,
+    pub time: C::Scalar,
     /// The setpoint $q_d(t_k)$, $\dot{q}_d(t_k)$, $\ddot{q}_d(t_k)$.
-    pub setpoint: Setpoint<T, N>,
+    pub setpoint: Setpoint<C>,
 }
 
-impl<T: RealField + Copy, const N: usize> TrajectoryPoint<T, N> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy> TrajectoryPoint<C> {
     /// Creates a sample.
     ///
     /// # Arguments
@@ -73,12 +84,12 @@ impl<T: RealField + Copy, const N: usize> TrajectoryPoint<T, N> {
     /// let point = TrajectoryPoint::new(1.0_f32, Setpoint::hold(Vector1::new(0.0)));
     /// assert_eq!(point.setpoint.position.x, 0.0);
     /// ```
-    pub const fn new(time: T, setpoint: Setpoint<T, N>) -> Self {
+    pub const fn new(time: T, setpoint: Setpoint<C>) -> Self {
         Self { time, setpoint }
     }
 
     fn zero() -> Self {
-        Self::new(T::zero(), Setpoint::hold(nalgebra::SVector::zeros()))
+        Self::new(T::zero(), Setpoint::hold(C::origin()))
     }
 }
 
@@ -101,23 +112,23 @@ impl<T: RealField + Copy, const N: usize> TrajectoryPoint<T, N> {
 ///     TrajectoryPoint::new(0.0, Setpoint::hold(Vector3::zeros())),
 ///     TrajectoryPoint::new(1.0, Setpoint::hold(Vector3::new(1.0, 0.0, 0.0))),
 /// ];
-/// let trajectory = Trajectory::<f64, 3, 16>::from_points(&points)?;
+/// let trajectory = Trajectory::<Vector3<f64>, 16>::from_points(&points)?;
 /// assert_eq!(trajectory.len(), 2);
 /// assert_eq!(trajectory.points(), &points);
 /// # Ok::<(), GuidanceError>(())
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Trajectory<T: RealField + Copy, const N: usize, const CAP: usize> {
-    points: FixedVec<TrajectoryPoint<T, N>, CAP>,
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Trajectory<C: Configuration, const CAP: usize> {
+    points: FixedVec<TrajectoryPoint<C>, CAP>,
 }
 
-impl<T: RealField + Copy, const N: usize, const CAP: usize> Default for Trajectory<T, N, CAP> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Default for Trajectory<C, CAP> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<T: RealField + Copy, const N: usize, const CAP: usize> Trajectory<T, N, CAP> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Trajectory<C, CAP> {
     /// Creates an empty trajectory.
     ///
     /// # Returns
@@ -127,9 +138,10 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Trajectory<T, N, CAP
     /// # Examples
     ///
     /// ```
+    /// use nalgebra::Vector6;
     /// use orientate::Trajectory;
     ///
-    /// let trajectory = Trajectory::<f32, 6, 32>::new();
+    /// let trajectory = Trajectory::<Vector6<f32>, 32>::new();
     /// assert!(trajectory.is_empty());
     /// assert_eq!(trajectory.capacity(), 32);
     /// ```
@@ -162,11 +174,11 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Trajectory<T, N, CAP
     /// let point = TrajectoryPoint::new(0.0, Setpoint::hold(Vector1::new(1.0)));
     /// let repeated = [point; 3];
     /// assert_eq!(
-    ///     Trajectory::<f64, 1, 2>::from_points(&repeated),
+    ///     Trajectory::<Vector1<f64>, 2>::from_points(&repeated),
     ///     Err(GuidanceError::InvalidParameter), // equal times are not increasing
     /// );
     /// ```
-    pub fn from_points(points: &[TrajectoryPoint<T, N>]) -> Result<Self, GuidanceError> {
+    pub fn from_points(points: &[TrajectoryPoint<C>]) -> Result<Self, GuidanceError> {
         let mut trajectory = Self::new();
         for point in points {
             trajectory.push(*point)?;
@@ -187,8 +199,9 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Trajectory<T, N, CAP
     /// # Errors
     ///
     /// [`GuidanceError::NonFinite`] if the time or setpoint contains a NaN or $\pm\infty$,
-    /// [`GuidanceError::InvalidParameter`] if the time is not later than the last stored time or
-    /// is so far after the first that the span $t - t_0$ overflows, and
+    /// [`GuidanceError::InvalidParameter`] if the position fails [`Configuration::is_valid`], if
+    /// the time is not later than the last stored time, or if it is so far after the first that
+    /// the span $t - t_0$ overflows, and
     /// [`GuidanceError::CapacityExceeded`] if the trajectory already holds `CAP` samples. On
     /// `Err` the trajectory is unchanged.
     ///
@@ -198,7 +211,7 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Trajectory<T, N, CAP
     /// use nalgebra::Vector1;
     /// use orientate::{GuidanceError, Setpoint, Trajectory, TrajectoryPoint};
     ///
-    /// let mut trajectory = Trajectory::<f64, 1, 1>::new();
+    /// let mut trajectory = Trajectory::<Vector1<f64>, 1>::new();
     /// trajectory.push(TrajectoryPoint::new(0.0, Setpoint::hold(Vector1::new(1.0))))?;
     /// assert_eq!(
     ///     trajectory.push(TrajectoryPoint::new(1.0, Setpoint::hold(Vector1::new(2.0)))),
@@ -206,10 +219,13 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Trajectory<T, N, CAP
     /// );
     /// # Ok::<(), GuidanceError>(())
     /// ```
-    pub fn push(&mut self, point: TrajectoryPoint<T, N>) -> Result<(), GuidanceError> {
+    pub fn push(&mut self, point: TrajectoryPoint<C>) -> Result<(), GuidanceError> {
         let time = finite(point.time)?;
         if !point.setpoint.is_finite() {
             return Err(GuidanceError::NonFinite);
+        }
+        if !point.setpoint.position.is_valid() {
+            return Err(GuidanceError::InvalidParameter);
         }
         if self.points.last().is_some_and(|last| time <= last.time) {
             return Err(GuidanceError::InvalidParameter);
@@ -230,11 +246,12 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Trajectory<T, N, CAP
     /// # Examples
     ///
     /// ```
+    /// use nalgebra::Vector2;
     /// use orientate::Trajectory;
     ///
-    /// assert!(Trajectory::<f64, 2, 4>::new().points().is_empty());
+    /// assert!(Trajectory::<Vector2<f64>, 4>::new().points().is_empty());
     /// ```
-    pub fn points(&self) -> &[TrajectoryPoint<T, N>] {
+    pub fn points(&self) -> &[TrajectoryPoint<C>] {
         self.points.as_slice()
     }
 
@@ -247,9 +264,10 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Trajectory<T, N, CAP
     /// # Examples
     ///
     /// ```
+    /// use nalgebra::Vector2;
     /// use orientate::Trajectory;
     ///
-    /// assert_eq!(Trajectory::<f64, 2, 4>::new().len(), 0);
+    /// assert_eq!(Trajectory::<Vector2<f64>, 4>::new().len(), 0);
     /// ```
     pub fn len(&self) -> usize {
         self.points().len()
@@ -264,9 +282,10 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Trajectory<T, N, CAP
     /// # Examples
     ///
     /// ```
+    /// use nalgebra::Vector2;
     /// use orientate::Trajectory;
     ///
-    /// assert!(Trajectory::<f64, 2, 4>::new().is_empty());
+    /// assert!(Trajectory::<Vector2<f64>, 4>::new().is_empty());
     /// ```
     pub fn is_empty(&self) -> bool {
         self.points().is_empty()
@@ -281,9 +300,10 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Trajectory<T, N, CAP
     /// # Examples
     ///
     /// ```
+    /// use nalgebra::Vector2;
     /// use orientate::Trajectory;
     ///
-    /// assert_eq!(Trajectory::<f64, 2, 4>::new().capacity(), 4);
+    /// assert_eq!(Trajectory::<Vector2<f64>, 4>::new().capacity(), 4);
     /// ```
     pub const fn capacity(&self) -> usize {
         CAP
@@ -306,7 +326,7 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Trajectory<T, N, CAP
     ///     TrajectoryPoint::new(1.0, Setpoint::hold(Vector1::new(0.0))),
     ///     TrajectoryPoint::new(4.0, Setpoint::hold(Vector1::new(1.0))),
     /// ];
-    /// assert_eq!(Trajectory::<f64, 1, 2>::from_points(&points)?.duration(), Some(3.0));
+    /// assert_eq!(Trajectory::<Vector1<f64>, 2>::from_points(&points)?.duration(), Some(3.0));
     /// # Ok::<(), GuidanceError>(())
     /// ```
     pub fn duration(&self) -> Option<T> {
@@ -323,7 +343,7 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Trajectory<T, N, CAP
     /// use nalgebra::Vector1;
     /// use orientate::{GuidanceError, Setpoint, Trajectory, TrajectoryPoint};
     ///
-    /// let mut trajectory = Trajectory::<f64, 1, 2>::new();
+    /// let mut trajectory = Trajectory::<Vector1<f64>, 2>::new();
     /// trajectory.push(TrajectoryPoint::new(0.0, Setpoint::hold(Vector1::new(0.0))))?;
     /// trajectory.clear();
     /// assert!(trajectory.is_empty());
@@ -336,9 +356,11 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Trajectory<T, N, CAP
 
 /// Writes the stored points as a sequence.
 #[cfg(feature = "serde")]
-impl<T, const N: usize, const CAP: usize> serde::Serialize for Trajectory<T, N, CAP>
+impl<C, const CAP: usize> serde::Serialize for Trajectory<C, CAP>
 where
-    T: RealField + Copy + serde::Serialize,
+    C: Configuration + serde::Serialize,
+    C::Scalar: serde::Serialize,
+    C::Tangent: serde::Serialize,
 {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.points().serialize(serializer)
@@ -347,9 +369,11 @@ where
 
 /// Reads a sequence of points, pushing each one so its order and the capacity are checked.
 #[cfg(feature = "serde")]
-impl<'de, T, const N: usize, const CAP: usize> serde::Deserialize<'de> for Trajectory<T, N, CAP>
+impl<'de, C, const CAP: usize> serde::Deserialize<'de> for Trajectory<C, CAP>
 where
-    T: RealField + Copy + serde::Deserialize<'de>,
+    C: Configuration + serde::Deserialize<'de>,
+    C::Scalar: serde::Deserialize<'de>,
+    C::Tangent: serde::Deserialize<'de>,
 {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         deserializer.deserialize_seq(TrajectoryVisitor(core::marker::PhantomData))
@@ -359,14 +383,16 @@ where
 /// Builds a [`Trajectory`] from a serialized sequence without allocating.
 #[cfg(feature = "serde")]
 #[derive(Debug)]
-struct TrajectoryVisitor<T, const N: usize, const CAP: usize>(core::marker::PhantomData<T>);
+struct TrajectoryVisitor<C, const CAP: usize>(core::marker::PhantomData<C>);
 
 #[cfg(feature = "serde")]
-impl<'de, T, const N: usize, const CAP: usize> serde::de::Visitor<'de> for TrajectoryVisitor<T, N, CAP>
+impl<'de, C, const CAP: usize> serde::de::Visitor<'de> for TrajectoryVisitor<C, CAP>
 where
-    T: RealField + Copy + serde::Deserialize<'de>,
+    C: Configuration + serde::Deserialize<'de>,
+    C::Scalar: serde::Deserialize<'de>,
+    C::Tangent: serde::Deserialize<'de>,
 {
-    type Value = Trajectory<T, N, CAP>;
+    type Value = Trajectory<C, CAP>;
 
     fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(formatter, "at most {CAP} trajectory points in strictly increasing time")
@@ -409,6 +435,10 @@ pub enum Interpolation {
 }
 
 /// A [`Trajectory`] sampled between its points by piecewise Hermite polynomials.
+///
+/// Only for vector configurations, `SVector<T, N>`. On a curved space such as $SO(3)$ the
+/// velocity at the end of an interval lives in a different tangent space from the start, so
+/// matching it needs a Jacobian that this crate does not have yet.
 ///
 /// Between points $k$ and $k + 1$, with $h_k = t_{k+1} - t_k$ and
 /// $\tau = (t - (t_k - t_0)) / h_k \in [0, 1)$, where $t$ is reference time (zero at the first
@@ -472,20 +502,20 @@ pub enum Interpolation {
 ///     TrajectoryPoint::new(1.0, Setpoint::new(Vector2::new(0.5, 1.0), Vector2::new(1.0, 0.0), Vector2::zeros())),
 ///     TrajectoryPoint::new(2.0, Setpoint::hold(Vector2::new(1.0, 1.0))),
 /// ];
-/// let trajectory = Trajectory::<f64, 2, 8>::from_points(&points)?;
+/// let trajectory = Trajectory::<Vector2<f64>, 8>::from_points(&points)?;
 /// let via_points = ViaPoints::new(trajectory, Interpolation::Quintic)?;
 /// assert_eq!(via_points.duration(), 2.0);
 /// assert_eq!(via_points.sample(1.0)?, points[1].setpoint);
 /// assert_eq!(via_points.sample(5.0)?, Setpoint::hold(Vector2::new(1.0, 1.0)));
 /// # Ok::<(), GuidanceError>(())
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ViaPoints<T: RealField + Copy, const N: usize, const CAP: usize> {
-    trajectory: Trajectory<T, N, CAP>,
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViaPoints<C: Configuration, const CAP: usize> {
+    trajectory: Trajectory<C, CAP>,
     interpolation: Interpolation,
 }
 
-impl<T: RealField + Copy, const N: usize, const CAP: usize> ViaPoints<T, N, CAP> {
+impl<T: RealField + Copy, const N: usize, const CAP: usize> ViaPoints<SVector<T, N>, CAP> {
     /// Checks every interval of a trajectory and prepares it for sampling.
     ///
     /// # Arguments
@@ -512,7 +542,7 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> ViaPoints<T, N, CAP>
     /// use nalgebra::Vector1;
     /// use orientate::{GuidanceError, Interpolation, Setpoint, Trajectory, TrajectoryPoint, ViaPoints};
     ///
-    /// let empty = Trajectory::<f64, 1, 4>::new();
+    /// let empty = Trajectory::<Vector1<f64>, 4>::new();
     /// assert_eq!(ViaPoints::new(empty, Interpolation::Cubic), Err(GuidanceError::InvalidParameter));
     ///
     /// // 1e300 m in 1e-10 s: the polynomial's acceleration overflows.
@@ -520,11 +550,14 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> ViaPoints<T, N, CAP>
     ///     TrajectoryPoint::new(0.0, Setpoint::hold(Vector1::new(0.0))),
     ///     TrajectoryPoint::new(1e-10, Setpoint::hold(Vector1::new(1e300))),
     /// ];
-    /// let abrupt = Trajectory::<f64, 1, 4>::from_points(&points)?;
+    /// let abrupt = Trajectory::<Vector1<f64>, 4>::from_points(&points)?;
     /// assert_eq!(ViaPoints::new(abrupt, Interpolation::Quintic), Err(GuidanceError::InvalidParameter));
     /// # Ok::<(), GuidanceError>(())
     /// ```
-    pub fn new(trajectory: Trajectory<T, N, CAP>, interpolation: Interpolation) -> Result<Self, GuidanceError> {
+    pub fn new(
+        trajectory: Trajectory<SVector<T, N>, CAP>,
+        interpolation: Interpolation,
+    ) -> Result<Self, GuidanceError> {
         if trajectory.is_empty() {
             return Err(GuidanceError::InvalidParameter);
         }
@@ -559,11 +592,11 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> ViaPoints<T, N, CAP>
     /// use orientate::{GuidanceError, Interpolation, Setpoint, Trajectory, TrajectoryPoint, ViaPoints};
     ///
     /// let point = TrajectoryPoint::new(0.0, Setpoint::hold(Vector1::new(1.0)));
-    /// let trajectory = Trajectory::<f64, 1, 4>::from_points(&[point])?;
+    /// let trajectory = Trajectory::<Vector1<f64>, 4>::from_points(&[point])?;
     /// assert_eq!(ViaPoints::new(trajectory, Interpolation::Cubic)?.trajectory().len(), 1);
     /// # Ok::<(), GuidanceError>(())
     /// ```
-    pub const fn trajectory(&self) -> &Trajectory<T, N, CAP> {
+    pub const fn trajectory(&self) -> &Trajectory<SVector<T, N>, CAP> {
         &self.trajectory
     }
 
@@ -580,7 +613,7 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> ViaPoints<T, N, CAP>
     /// use orientate::{GuidanceError, Interpolation, Setpoint, Trajectory, TrajectoryPoint, ViaPoints};
     ///
     /// let point = TrajectoryPoint::new(0.0, Setpoint::hold(Vector1::new(1.0)));
-    /// let trajectory = Trajectory::<f64, 1, 4>::from_points(&[point])?;
+    /// let trajectory = Trajectory::<Vector1<f64>, 4>::from_points(&[point])?;
     /// let via_points = ViaPoints::new(trajectory, Interpolation::Quintic)?;
     /// assert_eq!(via_points.interpolation(), Interpolation::Quintic);
     /// # Ok::<(), GuidanceError>(())
@@ -590,9 +623,9 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> ViaPoints<T, N, CAP>
     }
 }
 
-impl<T: RealField + Copy, const N: usize, const CAP: usize> Reference for ViaPoints<T, N, CAP> {
+impl<T: RealField + Copy, const N: usize, const CAP: usize> Reference for ViaPoints<SVector<T, N>, CAP> {
     type Scalar = T;
-    type Setpoint = Setpoint<T, N>;
+    type Setpoint = Setpoint<SVector<T, N>>;
 
     /// $T = t_{n-1} - t_0$, finite by the trajectory's invariant.
     fn duration(&self) -> T {
@@ -601,7 +634,7 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> Reference for ViaPoi
 
     /// Finds the interval holding $t$ by binary search on $t_k - t_0$, then evaluates its
     /// polynomial at $\tau = (t - (t_k - t_0)) / h_k$, clamped to $[0, 1]$ against rounding.
-    fn sample(&self, time: T) -> Result<Setpoint<T, N>, GuidanceError> {
+    fn sample(&self, time: T) -> Result<Setpoint<SVector<T, N>>, GuidanceError> {
         let time = finite(time)?;
         let points = self.trajectory.points();
         let (Some(first), Some(last)) = (points.first(), points.last()) else {
@@ -645,7 +678,11 @@ struct Polynomial<T: RealField + Copy, const N: usize> {
 
 impl<T: RealField + Copy, const N: usize> Polynomial<T, N> {
     /// The coefficients $c_1, \dots, c_5$ that match both ends (see [`ViaPoints`]).
-    fn new(start: &TrajectoryPoint<T, N>, end: &TrajectoryPoint<T, N>, interpolation: Interpolation) -> Self {
+    fn new(
+        start: &TrajectoryPoint<SVector<T, N>>,
+        end: &TrajectoryPoint<SVector<T, N>>,
+        interpolation: Interpolation,
+    ) -> Self {
         let step = end.time - start.time;
         let (position, velocity, acceleration) = (
             start.setpoint.position,
@@ -741,7 +778,7 @@ impl<T: RealField + Copy, const N: usize> Polynomial<T, N> {
     /// point's stored values come back exactly. Each multiple is divided by $h$ last, once or
     /// twice, the same way `check_bounds` divides, so with $\tau \le 1$ it stays within the
     /// bounds proved finite there, even when $1 / h^2$ alone would overflow.
-    fn evaluate(&self, normalized_time: T) -> Setpoint<T, N> {
+    fn evaluate(&self, normalized_time: T) -> Setpoint<SVector<T, N>> {
         let position = self.start_position
             + (self.linear
                 + (self.quadratic
@@ -772,15 +809,15 @@ impl<T: RealField + Copy, const N: usize> Polynomial<T, N> {
 mod tests {
     use super::{Trajectory, TrajectoryPoint};
     use crate::{GuidanceError, Setpoint};
-    use nalgebra::Vector2;
+    use nalgebra::{SVector, Vector2};
 
-    fn sample(time: f64, position: f64) -> TrajectoryPoint<f64, 2> {
+    fn sample(time: f64, position: f64) -> TrajectoryPoint<SVector<f64, 2>> {
         TrajectoryPoint::new(time, Setpoint::hold(Vector2::new(position, 0.0)))
     }
 
     #[test]
     fn rejections_leave_trajectory_unchanged() {
-        let mut trajectory = Trajectory::<f64, 2, 2>::new();
+        let mut trajectory = Trajectory::<SVector<f64, 2>, 2>::new();
         trajectory.push(sample(1.0, 0.0)).unwrap();
         let before = trajectory;
         let bad = [
@@ -804,7 +841,7 @@ mod tests {
 
     #[test]
     fn duration_of_empty_and_single() {
-        let mut trajectory = Trajectory::<f64, 2, 2>::default();
+        let mut trajectory = Trajectory::<SVector<f64, 2>, 2>::default();
         assert_eq!(trajectory.duration(), None);
         trajectory.push(sample(5.0, 0.0)).unwrap();
         assert_eq!(trajectory.duration(), Some(0.0));
@@ -816,16 +853,16 @@ mod tests {
     fn from_points_reports_capacity() {
         let points = [sample(0.0, 0.0), sample(1.0, 0.0), sample(2.0, 0.0)];
         assert_eq!(
-            Trajectory::<f64, 2, 2>::from_points(&points),
+            Trajectory::<SVector<f64, 2>, 2>::from_points(&points),
             Err(GuidanceError::CapacityExceeded { capacity: 2 })
         );
-        let trajectory = Trajectory::<f64, 2, 3>::from_points(&points).unwrap();
+        let trajectory = Trajectory::<SVector<f64, 2>, 3>::from_points(&points).unwrap();
         assert_eq!(trajectory.points(), &points);
     }
 
     #[test]
     fn clear_then_reuse_from_any_time() {
-        let mut trajectory = Trajectory::<f32, 1, 2>::new();
+        let mut trajectory = Trajectory::<SVector<f32, 1>, 2>::new();
         trajectory
             .push(TrajectoryPoint::new(5.0, Setpoint::hold(nalgebra::Vector1::new(0.0))))
             .unwrap();
@@ -838,7 +875,7 @@ mod tests {
 
     #[test]
     fn span_that_overflows_is_rejected() {
-        let mut trajectory = Trajectory::<f64, 2, 3>::new();
+        let mut trajectory = Trajectory::<SVector<f64, 2>, 3>::new();
         trajectory.push(sample(-1e308, 0.0)).unwrap();
         trajectory.push(sample(0.0, 0.0)).unwrap();
         let before = trajectory;
@@ -852,7 +889,7 @@ mod tests {
 
     #[test]
     fn cleared_trajectory_equals_a_new_one() {
-        let mut trajectory = Trajectory::<f64, 2, 2>::new();
+        let mut trajectory = Trajectory::<SVector<f64, 2>, 2>::new();
         trajectory.push(sample(5.0, 1.0)).unwrap();
         trajectory.clear();
         assert_eq!(trajectory, Trajectory::new());
@@ -864,12 +901,17 @@ mod tests {
 mod via_point_tests {
     use super::{Interpolation, Trajectory, TrajectoryPoint, ViaPoints};
     use crate::{Guidance, GuidanceError, LinearSegment, Reference, Sampler, Setpoint};
-    use nalgebra::{Vector1, Vector2};
+    use nalgebra::{SVector, Vector1, Vector2};
 
     /// A known motion, sampled with its exact derivatives.
-    type ExactSample = fn(f64) -> Setpoint<f64, 1>;
+    type ExactSample = fn(f64) -> Setpoint<SVector<f64, 1>>;
 
-    fn point(time: f64, position: [f64; 2], velocity: [f64; 2], acceleration: [f64; 2]) -> TrajectoryPoint<f64, 2> {
+    fn point(
+        time: f64,
+        position: [f64; 2],
+        velocity: [f64; 2],
+        acceleration: [f64; 2],
+    ) -> TrajectoryPoint<SVector<f64, 2>> {
         TrajectoryPoint::new(
             time,
             Setpoint::new(
@@ -881,7 +923,7 @@ mod via_point_tests {
     }
 
     /// Four points at uneven times, passed through in motion.
-    fn points() -> [TrajectoryPoint<f64, 2>; 4] {
+    fn points() -> [TrajectoryPoint<SVector<f64, 2>>; 4] {
         [
             point(0.0, [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]),
             point(0.7, [0.4, -0.2], [0.9, -0.1], [0.5, 0.3]),
@@ -890,13 +932,13 @@ mod via_point_tests {
         ]
     }
 
-    fn via_points(interpolation: Interpolation) -> ViaPoints<f64, 2, 8> {
+    fn via_points(interpolation: Interpolation) -> ViaPoints<SVector<f64, 2>, 8> {
         ViaPoints::new(Trajectory::from_points(&points()).unwrap(), interpolation).unwrap()
     }
 
     /// Central differences of position and velocity match velocity and acceleration inside each
     /// interval.
-    fn assert_derivatives_consistent(via_points: &ViaPoints<f64, 2, 8>) {
+    fn assert_derivatives_consistent(via_points: &ViaPoints<SVector<f64, 2>, 8>) {
         let step = 1e-6;
         for index in 1..300_u32 {
             let time = via_points.duration() * f64::from(index) / 300.0;
@@ -977,7 +1019,7 @@ mod via_point_tests {
             [(Interpolation::Quintic, quintic), (Interpolation::Cubic, cubic)];
         for (interpolation, exact) in cases {
             let samples = [0.0, 0.7, 2.0].map(|time| TrajectoryPoint::new(time, exact(time)));
-            let trajectory = Trajectory::<f64, 1, 4>::from_points(&samples).unwrap();
+            let trajectory = Trajectory::<SVector<f64, 1>, 4>::from_points(&samples).unwrap();
             let via_points = ViaPoints::new(trajectory, interpolation).unwrap();
             for index in 0..200_u32 {
                 let time = 2.0 * f64::from(index) / 200.0;
@@ -1006,7 +1048,7 @@ mod via_point_tests {
             TrajectoryPoint::new(2.5, Setpoint::hold(goal)),
         ];
         let quintic = ViaPoints::new(
-            Trajectory::<f64, 2, 2>::from_points(&samples).unwrap(),
+            Trajectory::<SVector<f64, 2>, 2>::from_points(&samples).unwrap(),
             Interpolation::Quintic,
         )
         .unwrap();
@@ -1028,7 +1070,7 @@ mod via_point_tests {
             point(11.0, [3.0, 1.0], [2.0, 0.0], [0.0, 0.0]),
         ];
         let moving = ViaPoints::new(
-            Trajectory::<f64, 2, 2>::from_points(&samples).unwrap(),
+            Trajectory::<SVector<f64, 2>, 2>::from_points(&samples).unwrap(),
             Interpolation::Cubic,
         )
         .unwrap();
@@ -1040,7 +1082,7 @@ mod via_point_tests {
         assert_eq!(moving.sample(f64::NAN), Err(GuidanceError::NonFinite));
 
         let single = ViaPoints::new(
-            Trajectory::<f64, 2, 2>::from_points(&samples[..1]).unwrap(),
+            Trajectory::<SVector<f64, 2>, 2>::from_points(&samples[..1]).unwrap(),
             Interpolation::Quintic,
         )
         .unwrap();
@@ -1051,7 +1093,7 @@ mod via_point_tests {
     #[test]
     fn rejects_empty_and_overflowing_intervals() {
         assert_eq!(
-            ViaPoints::new(Trajectory::<f64, 2, 2>::new(), Interpolation::Quintic),
+            ViaPoints::new(Trajectory::<SVector<f64, 2>, 2>::new(), Interpolation::Quintic),
             Err(GuidanceError::InvalidParameter)
         );
         // A velocity of 1e300 over 1e-10 s: the cubic's acceleration overflows.
@@ -1059,7 +1101,7 @@ mod via_point_tests {
             point(0.0, [0.0, 0.0], [1e300, 0.0], [0.0, 0.0]),
             point(1e-10, [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]),
         ];
-        let abrupt = Trajectory::<f64, 2, 2>::from_points(&samples).unwrap();
+        let abrupt = Trajectory::<SVector<f64, 2>, 2>::from_points(&samples).unwrap();
         for interpolation in [Interpolation::Cubic, Interpolation::Quintic] {
             assert_eq!(
                 ViaPoints::new(abrupt, interpolation),
@@ -1078,7 +1120,7 @@ mod via_point_tests {
             point(1e-12, [0.0, 0.0], [1.0, 0.0], [0.0, 0.0]),
             point(1.0, [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]),
         ];
-        let collapsed = Trajectory::<f64, 2, 4>::from_points(&samples).unwrap();
+        let collapsed = Trajectory::<SVector<f64, 2>, 4>::from_points(&samples).unwrap();
         for interpolation in [Interpolation::Cubic, Interpolation::Quintic] {
             assert_eq!(
                 ViaPoints::new(collapsed, interpolation),
@@ -1095,7 +1137,7 @@ mod via_point_tests {
                 point(0.0, [1.0, 2.0], [0.0, 0.0], [0.0, 0.0]),
                 point(gap, [1.0, 2.0], [0.0, 0.0], [0.0, 0.0]),
             ];
-            let trajectory = Trajectory::<f64, 2, 2>::from_points(&samples).unwrap();
+            let trajectory = Trajectory::<SVector<f64, 2>, 2>::from_points(&samples).unwrap();
             for interpolation in [Interpolation::Cubic, Interpolation::Quintic] {
                 let via_points = ViaPoints::new(trajectory, interpolation).unwrap();
                 let sample = via_points.sample(gap * 0.5).unwrap();
@@ -1114,7 +1156,7 @@ mod via_point_tests {
         let epoch = 1.7e9;
         let shifted = points().map(|point| TrajectoryPoint::new(point.time + epoch, point.setpoint));
         let stamped = ViaPoints::new(
-            Trajectory::<f64, 2, 8>::from_points(&shifted).unwrap(),
+            Trajectory::<SVector<f64, 2>, 8>::from_points(&shifted).unwrap(),
             Interpolation::Quintic,
         )
         .unwrap();
@@ -1147,7 +1189,7 @@ mod via_point_tests {
             TrajectoryPoint::new(1.0, Setpoint::hold(Vector1::new(1.0))),
         ];
         let quintic = ViaPoints::new(
-            Trajectory::<f32, 1, 2>::from_points(&samples).unwrap(),
+            Trajectory::<SVector<f32, 1>, 2>::from_points(&samples).unwrap(),
             Interpolation::Quintic,
         )
         .unwrap();

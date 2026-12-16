@@ -8,12 +8,43 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- `Configuration`, the trait the core is now generic over: `difference` ($q \boxminus q_0$),
+  `retract` ($q_0 \boxplus \delta$), `is_finite`, `origin`, and the provided `is_valid` and
+  `interpolate`. Implemented for `SVector<T, N>` and `UnitQuaternion<T>` (docs/design.md,
+  decision 27).
+- `LinearSegment::displacement`, $q_f \boxminus q_0$.
+- Property tests for orientation waypoints, segments with body-rate limits down to subnormal
+  angles, and a sequencer over orientations.
+
 ### Changed
 
+- **Breaking:** `Waypoint<T, N>`, `WaypointBuilder<T, N>`, `Setpoint<T, N>`,
+  `TrajectoryPoint<T, N>`, `Trajectory<T, N, CAP>`, `ViaPoints<T, N, CAP>`,
+  `LinearSegment<T, N, S>`, `Mission<T, N, CAP>`, `Progress<T, N>` and
+  `Sequencer<T, N, CAP>` take a configuration type instead of a scalar and a dimension:
+  `Waypoint<C>`, `Setpoint<C>`, `Trajectory<C, CAP>`, `LinearSegment<C, S>`,
+  `Mission<C, CAP>` and so on. For vectors write `Waypoint<Vector3<f64>>`; most code infers it.
+  `ViaPoints` is implemented for `SVector` only.
+- **Breaking:** `SlerpSegment<T, S>` is `LinearSegment<UnitQuaternion<T>, S>`, and
+  `OrientationSetpoint<T>` is `Setpoint<UnitQuaternion<T>>`; its fields `orientation`,
+  `angular_velocity` and `angular_acceleration` are now `position`, `velocity` and
+  `acceleration`, also on the wire.
+- **Breaking:** with the `serde` feature, a setpoint, waypoint, trajectory or mission whose
+  quaternion is not unit length (within $\sqrt{\epsilon}$) is refused instead of normalized.
+- **Breaking:** the generic types derive `PartialEq` but no longer `Eq`, which a generic
+  configuration can't promise.
+- Waypoints, missions and sequencers work on orientations, with acceptance radii in radians.
+- docs/design.md: decision 27 reverses decision 16.
 - The unpublished `orientate-sim` crate is now `orientate-examples`, matching `estimate-examples`:
   the worked examples and the plants, disturbances and metrics that simulate their data. Import
   paths change from `orientate_sim::` to `orientate_examples::`; the core crate is unaffected.
   CI and `just ci` gain an `examples` job that runs every example.
+
+### Removed
+
+- `SlerpSegment` and `OrientationSetpoint` (see Changed).
 
 ## [0.3.0] - 2026-12-14
 
