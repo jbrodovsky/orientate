@@ -16,7 +16,7 @@ default = ["std"]
 # `std` support for desktop use: nalgebra's float math uses the platform's. There is no
 # `alloc` feature: the core never allocates, and missions and trajectories use fixed-capacity
 # storage.
-std = ["conjugate/std", "nalgebra/std"]
+std = ["manifolds/std", "nalgebra/std"]
 # Serialize and deserialize `Waypoint`, `Trajectory`, `TrajectoryPoint` and `Setpoint`, with or
 # without `std`. Validated types deserialize through their constructors (docs/design.md,
 # decision 20).
@@ -28,9 +28,9 @@ serde = ["dep:serde", "nalgebra/serde-serialize-no-std"]
 # `libm` is always on: without `std` or `libm`, `f32` and `f64` don't implement `RealField`, so a
 # `no_std` build would compile but be unusable. With `std` on, the platform math is used.
 nalgebra = { workspace = true }
-# Public dependency: `Configuration` is a `conjugate::Manifold`, the manifold layer shared with
-# `estimate`. PROTOTYPE: a git dependency on the estimate branch until conjugate is published.
-conjugate = { git = "https://github.com/jbrodovsky/estimate", branch = "claude/project-thread-zuwta7", default-features = false, features = ["libm"] }
+# Public dependency: `Configuration` is a `manifolds::Manifold`, the manifold layer shared with
+# `estimate`. PROTOTYPE: a git dependency on the estimate branch until manifolds is published.
+manifolds = { git = "https://github.com/jbrodovsky/estimate", branch = "claude/project-thread-zuwta7", default-features = false, features = ["libm"] }
 # Optional, behind the `serde` feature. Stable (1.x), so it may appear in the public API.
 serde = { workspace = true, optional = true }
 

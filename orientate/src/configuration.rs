@@ -48,7 +48,7 @@ use crate::time_scaling::constant;
 
 /// A point in a space with a vector tangent space: what the core's types move through.
 ///
-/// A [`conjugate::Manifold`], the manifold trait `orientate` shares with `estimate`, that is also
+/// A [`manifolds::Manifold`], the manifold trait `orientate` shares with `estimate`, that is also
 /// plain data. `difference` and `retract` are its `boxminus` and `boxplus`, inverses near a
 /// point, $q_0 \boxplus (q \boxminus q_0) = q$, and the core relies on nothing else.
 ///
@@ -79,7 +79,7 @@ use crate::time_scaling::constant;
 ///     PI - (PI - angle).rem_euclid(2.0 * PI)
 /// }
 ///
-/// impl conjugate::Manifold for Angle {
+/// impl manifolds::Manifold for Angle {
 ///     type Scalar = f64;
 ///     type Tangent = Vector1<f64>;
 ///
@@ -112,7 +112,7 @@ use crate::time_scaling::constant;
 /// # Ok::<(), GuidanceError>(())
 /// ```
 pub trait Configuration:
-    conjugate::Manifold<Scalar: RealField + Copy, Tangent: Tangent<<Self as conjugate::Manifold>::Scalar>>
+    manifolds::Manifold<Scalar: RealField + Copy, Tangent: Tangent<<Self as manifolds::Manifold>::Scalar>>
     + Copy
     + PartialEq
     + Debug
@@ -271,7 +271,7 @@ pub trait Configuration:
 /// A tangent vector of a [`Configuration`]: implemented only for `SVector<T, N>`.
 ///
 /// The trait is sealed, and its operations are private to this crate. Name an `SVector` as
-/// [`Configuration::Tangent`](conjugate::Manifold::Tangent) and use nalgebra's own methods on it.
+/// [`Configuration::Tangent`](manifolds::Manifold::Tangent) and use nalgebra's own methods on it.
 ///
 /// # Examples
 ///

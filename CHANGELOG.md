@@ -10,12 +10,12 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Changed (prototype, not for release as is)
 
-- **Breaking:** `Configuration` is a `conjugate::Manifold`, the manifold trait shared with
-  `estimate`. Its `Scalar` and `Tangent` now come from `conjugate::Manifold`, and a configuration
+- **Breaking:** `Configuration` is a `manifolds::Manifold`, the manifold trait shared with
+  `estimate`. Its `Scalar` and `Tangent` now come from `manifolds::Manifold`, and a configuration
   type implements `boxminus`/`boxplus` there; `difference` and `retract` remain as provided
   methods that forward to them, so the core is unchanged. `UnitQuaternion`'s operators are
-  `conjugate`'s right-perturbed ones (its own exp/log, renormalized after `boxplus`).
-  `conjugate` is a git dependency on the estimate branch until it is published.
+  `manifolds`'s right-perturbed ones (its own exp/log, renormalized after `boxplus`).
+  `manifolds` is a git dependency on the estimate branch until it is published.
 
 ### Added
 
