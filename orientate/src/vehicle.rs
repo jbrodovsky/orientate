@@ -198,7 +198,28 @@ impl Turn {
 /// $2\pi \operatorname{round}(\cdot)$ rounds by more than a turn, so there the exact floating-point
 /// remainder $\theta \bmod 2\pi$ is used instead: the angle then means nothing finer than a turn,
 /// but the result stays in range. A non-finite angle gives a NaN.
-pub(crate) fn wrap_angle<T: RealField + Copy>(angle: T) -> T {
+///
+/// Public so that simulators and tests wrap headings with exactly the function the guidance
+/// laws use.
+///
+/// # Arguments
+///
+/// * `angle` - The angle $\theta$, in rad.
+///
+/// # Returns
+///
+/// The wrapped angle, in rad, in $(-\pi, \pi]$.
+///
+/// # Examples
+///
+/// ```
+/// use core::f64::consts::PI;
+/// use orientate::vehicle::wrap_angle;
+///
+/// assert_eq!(wrap_angle(-PI), PI);
+/// assert!((wrap_angle(3.0 * PI / 2.0) + PI / 2.0).abs() < 1e-15);
+/// ```
+pub fn wrap_angle<T: RealField + Copy>(angle: T) -> T {
     let full_turn = T::two_pi();
     let nearest = angle - full_turn * (angle / full_turn).round();
     let reduced = if nearest.abs() <= full_turn {

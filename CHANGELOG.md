@@ -8,6 +8,12 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- `vehicle::wrap_angle` is public. `orientate-sim` wrapped headings with its own copy, which used
+  a plain `%` rather than the library's round-to-nearest-turn reduction, so the closed-loop
+  checks were not run against the function the guidance laws use. The sim's copy is gone.
+
 ## [0.3.0] - 2026-12-14
 
 Vehicle path following on plain vectors: LOS, ILOS, pure pursuit and vector field on lines and
