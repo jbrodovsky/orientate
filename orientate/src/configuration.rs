@@ -42,22 +42,21 @@
 
 use core::fmt::Debug;
 
-use nalgebra::{ComplexField, Quaternion, RealField, SVector, UnitQuaternion, Vector3};
+use nalgebra::{ComplexField, Quaternion, RealField, SVector, UnitQuaternion};
 
 use crate::time_scaling::constant;
 
 /// A point in a space with a vector tangent space: what the core's types move through.
 ///
-/// `difference` and `retract` are inverses near a point,
-/// $q_0 \boxplus (q \boxminus q_0) = q$, and the core relies on nothing else. Their meaning
-/// and argument order match `estimate`'s `Manifold` (`boxminus`, `boxplus`), so one type can
-/// implement both by forwarding.
+/// A [`conjugate::Manifold`], the manifold trait `orientate` shares with `estimate`, that is also
+/// plain data. `difference` and `retract` are its `boxminus` and `boxplus`, inverses near a
+/// point, $q_0 \boxplus (q \boxminus q_0) = q$, and the core relies on nothing else.
 ///
 /// # For implementors
 ///
 /// - The tangent is an `SVector<Self::Scalar, DOF>`, the only type that implements
 ///   [`Tangent`].
-/// - `difference` and `retract` never panic. For finite inputs they may still overflow; the
+/// - `boxminus` and `boxplus` never panic. For finite inputs they may still overflow; the
 ///   core checks every result it uses and reports a non-finite one as an error.
 /// - [`origin`](Configuration::origin) is any fixed point of the space. The core fills unused
 ///   slots of its fixed-capacity storage with it, and never exposes them.
@@ -80,18 +79,24 @@ use crate::time_scaling::constant;
 ///     PI - (PI - angle).rem_euclid(2.0 * PI)
 /// }
 ///
-/// impl Configuration for Angle {
+/// impl conjugate::Manifold for Angle {
 ///     type Scalar = f64;
 ///     type Tangent = Vector1<f64>;
 ///
-///     fn difference(&self, base: &Self) -> Vector1<f64> {
+///     fn tangent_dim(&self) -> usize {
+///         1
+///     }
+///
+///     fn boxminus(&self, base: &Self) -> Vector1<f64> {
 ///         Vector1::new(wrap(self.0 - base.0))
 ///     }
 ///
-///     fn retract(&self, tangent: &Vector1<f64>) -> Self {
+///     fn boxplus(&self, tangent: &Vector1<f64>) -> Self {
 ///         Self(wrap(self.0 + tangent.x))
 ///     }
+/// }
 ///
+/// impl Configuration for Angle {
 ///     fn is_finite(&self) -> bool {
 ///         self.0.is_finite()
 ///     }
@@ -106,15 +111,12 @@ use crate::time_scaling::constant;
 /// assert!(waypoint.is_reached(&Angle(-PI + 0.1))?);
 /// # Ok::<(), GuidanceError>(())
 /// ```
-pub trait Configuration: Copy + PartialEq + Debug {
-    /// The scalar of the tangent space, `f32` or `f64`.
-    type Scalar: RealField + Copy;
-
-    /// The tangent vector, an `SVector<Self::Scalar, DOF>`.
-    ///
-    /// DOF is the space's number of degrees of freedom $n$.
-    type Tangent: Tangent<Self::Scalar>;
-
+pub trait Configuration:
+    conjugate::Manifold<Scalar: RealField + Copy, Tangent: Tangent<<Self as conjugate::Manifold>::Scalar>>
+    + Copy
+    + PartialEq
+    + Debug
+{
     /// The difference $q \boxminus q_0$: the tangent vector at `base` that leads to `self`.
     ///
     /// ```math
@@ -138,7 +140,9 @@ pub trait Configuration: Copy + PartialEq + Debug {
     /// let configuration = Vector3::new(1.0, 2.0, 3.0);
     /// assert_eq!(configuration.difference(&Vector3::new(1.0, 1.0, 1.0)), Vector3::new(0.0, 1.0, 2.0));
     /// ```
-    fn difference(&self, base: &Self) -> Self::Tangent;
+    fn difference(&self, base: &Self) -> Self::Tangent {
+        self.boxminus(base)
+    }
 
     /// The retraction $q_0 \boxplus \delta$: move from `self` along `tangent`.
     ///
@@ -165,7 +169,9 @@ pub trait Configuration: Copy + PartialEq + Debug {
     /// assert!((turned.angle() - PI).abs() < 1e-15);
     /// ```
     #[must_use]
-    fn retract(&self, tangent: &Self::Tangent) -> Self;
+    fn retract(&self, tangent: &Self::Tangent) -> Self {
+        self.boxplus(tangent)
+    }
 
     /// Checks that every component is finite.
     ///
@@ -265,7 +271,7 @@ pub trait Configuration: Copy + PartialEq + Debug {
 /// A tangent vector of a [`Configuration`]: implemented only for `SVector<T, N>`.
 ///
 /// The trait is sealed, and its operations are private to this crate. Name an `SVector` as
-/// [`Configuration::Tangent`] and use nalgebra's own methods on it.
+/// [`Configuration::Tangent`](conjugate::Manifold::Tangent) and use nalgebra's own methods on it.
 ///
 /// # Examples
 ///
@@ -347,17 +353,6 @@ pub(crate) use sealed::TangentOperations;
 
 /// $\mathbb{R}^N$: difference and retraction are subtraction and addition.
 impl<T: RealField + Copy, const N: usize> Configuration for SVector<T, N> {
-    type Scalar = T;
-    type Tangent = Self;
-
-    fn difference(&self, base: &Self) -> Self {
-        self - base
-    }
-
-    fn retract(&self, tangent: &Self) -> Self {
-        self + tangent
-    }
-
     fn is_finite(&self) -> bool {
         self.iter().all(ComplexField::is_finite)
     }
@@ -383,17 +378,6 @@ impl<T: RealField + Copy, const N: usize> Configuration for SVector<T, N> {
 /// rotation, have the same difference from any base. A tangent vector is a rotation vector in
 /// the body frame of $q_0$: the axis times the angle, in radians.
 impl<T: RealField + Copy> Configuration for UnitQuaternion<T> {
-    type Scalar = T;
-    type Tangent = Vector3<T>;
-
-    fn difference(&self, base: &Self) -> Vector3<T> {
-        (base.inverse() * self).scaled_axis()
-    }
-
-    fn retract(&self, tangent: &Vector3<T>) -> Self {
-        self * Self::from_scaled_axis(*tangent)
-    }
-
     fn is_finite(&self) -> bool {
         self.coords.iter().all(ComplexField::is_finite)
     }

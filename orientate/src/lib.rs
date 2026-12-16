@@ -27,7 +27,7 @@
 //! - [`vehicle`]: vehicle path following and loiter, and homing (v0.4, planned)
 //! - [`error`]: [`GuidanceError`], returned by every fallible call
 //!
-//! The scalar, [`Configuration::Scalar`], is any `RealField + Copy`, so `f32` and `f64` share
+//! The scalar, [`Configuration::Scalar`](conjugate::Manifold::Scalar), is any `RealField + Copy`, so `f32` and `f64` share
 //! one implementation.
 //! [`nalgebra`] is re-exported for convenience.
 //!
