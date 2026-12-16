@@ -5,8 +5,8 @@
 # only by a doctest shows as uncovered, so don't chase it with duplicate unit tests unless the
 # branch matters (an error path, the unchanged-on-Err contract).
 #
-# Not measured: `xtask` (dev tooling) and `orientate-sim` (unpublished desktop simulator, checked
-# by running its examples once it has some).
+# Not measured: `xtask` (dev tooling) and `orientate-examples` (unpublished worked examples and
+# their simulators, checked by its own tests and by running its examples).
 
 [coverage]
 # LLVM source-based coverage: more accurate than ptrace, and works on stable.
@@ -15,7 +15,7 @@ packages = ["orientate"]
 # Count the serde impls too.
 all-features = true
 # Tarpaulin maps coverage onto every workspace source it sees; count only the core.
-exclude-files = ["orientate-sim/*", "xtask/*"]
+exclude-files = ["orientate-examples/*", "xtask/*"]
 # Html for reading locally and as a CI artifact, Lcov for editors and services, Stdout for the log.
 out = ["Html", "Lcov", "Stdout"]
 output-dir = "target/coverage"

@@ -8,7 +8,7 @@
 //! ```
 //! use nalgebra::Vector1;
 //! use orientate::GuidanceError;
-//! use orientate_sim::plant::DoubleIntegrator;
+//! use orientate_examples::plant::DoubleIntegrator;
 //!
 //! // Constant acceleration from rest: q = a t^2 / 2.
 //! let mut plant = DoubleIntegrator::new(Vector1::zeros())?;
@@ -31,7 +31,7 @@ use orientate::GuidanceError;
 /// ```
 /// use nalgebra::Vector2;
 /// use orientate::GuidanceError;
-/// use orientate_sim::plant::DoubleIntegrator;
+/// use orientate_examples::plant::DoubleIntegrator;
 ///
 /// let mut plant = DoubleIntegrator::builder(Vector2::zeros()).max_velocity(1.0).build()?;
 /// for _ in 0..100 {
@@ -68,7 +68,7 @@ impl<T: RealField + Copy, const N: usize> DoubleIntegrator<T, N> {
     /// ```
     /// use nalgebra::Vector3;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::plant::DoubleIntegrator;
+    /// use orientate_examples::plant::DoubleIntegrator;
     ///
     /// let plant = DoubleIntegrator::new(Vector3::new(1.0, 2.0, 3.0))?;
     /// assert_eq!(plant.velocity(), &Vector3::zeros());
@@ -94,7 +94,7 @@ impl<T: RealField + Copy, const N: usize> DoubleIntegrator<T, N> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::plant::DoubleIntegrator;
+    /// use orientate_examples::plant::DoubleIntegrator;
     ///
     /// let plant = DoubleIntegrator::builder(Vector1::zeros()).velocity(Vector1::new(2.0)).build()?;
     /// assert_eq!(plant.velocity(), &Vector1::new(2.0));
@@ -141,7 +141,7 @@ impl<T: RealField + Copy, const N: usize> DoubleIntegrator<T, N> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::plant::DoubleIntegrator;
+    /// use orientate_examples::plant::DoubleIntegrator;
     ///
     /// let mut plant = DoubleIntegrator::new(Vector1::zeros())?;
     /// assert_eq!(plant.step(&Vector1::new(1.0), 0.0), Err(GuidanceError::InvalidParameter));
@@ -179,7 +179,7 @@ impl<T: RealField + Copy, const N: usize> DoubleIntegrator<T, N> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::plant::DoubleIntegrator;
+    /// use orientate_examples::plant::DoubleIntegrator;
     ///
     /// assert_eq!(DoubleIntegrator::new(Vector1::new(3.0))?.position(), &Vector1::new(3.0));
     /// # Ok::<(), GuidanceError>(())
@@ -199,7 +199,7 @@ impl<T: RealField + Copy, const N: usize> DoubleIntegrator<T, N> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::plant::DoubleIntegrator;
+    /// use orientate_examples::plant::DoubleIntegrator;
     ///
     /// assert_eq!(DoubleIntegrator::new(Vector1::new(3.0))?.velocity(), &Vector1::new(0.0));
     /// # Ok::<(), GuidanceError>(())
@@ -228,7 +228,7 @@ impl<T: RealField + Copy, const N: usize> DoubleIntegrator<T, N> {
 /// use core::f64::consts::FRAC_PI_2;
 /// use nalgebra::{UnitQuaternion, Vector3};
 /// use orientate::GuidanceError;
-/// use orientate_sim::plant::AttitudeDoubleIntegrator;
+/// use orientate_examples::plant::AttitudeDoubleIntegrator;
 ///
 /// // Spin up about the body z axis, coast, and stop: a quarter turn in yaw.
 /// let mut plant = AttitudeDoubleIntegrator::new(UnitQuaternion::identity())?;
@@ -266,7 +266,7 @@ impl<T: RealField + Copy> AttitudeDoubleIntegrator<T> {
     /// ```
     /// use nalgebra::{UnitQuaternion, Vector3};
     /// use orientate::GuidanceError;
-    /// use orientate_sim::plant::AttitudeDoubleIntegrator;
+    /// use orientate_examples::plant::AttitudeDoubleIntegrator;
     ///
     /// let plant = AttitudeDoubleIntegrator::new(UnitQuaternion::from_euler_angles(0.1, 0.2, 0.3))?;
     /// assert_eq!(plant.angular_velocity(), &Vector3::zeros());
@@ -317,7 +317,7 @@ impl<T: RealField + Copy> AttitudeDoubleIntegrator<T> {
     /// ```
     /// use nalgebra::{UnitQuaternion, Vector3};
     /// use orientate::GuidanceError;
-    /// use orientate_sim::plant::AttitudeDoubleIntegrator;
+    /// use orientate_examples::plant::AttitudeDoubleIntegrator;
     ///
     /// let mut plant = AttitudeDoubleIntegrator::new(UnitQuaternion::<f64>::identity())?;
     /// assert_eq!(plant.step(&Vector3::x(), 0.0), Err(GuidanceError::InvalidParameter));
@@ -363,7 +363,7 @@ impl<T: RealField + Copy> AttitudeDoubleIntegrator<T> {
     /// ```
     /// use nalgebra::UnitQuaternion;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::plant::AttitudeDoubleIntegrator;
+    /// use orientate_examples::plant::AttitudeDoubleIntegrator;
     ///
     /// let start = UnitQuaternion::from_euler_angles(0.1, 0.2, 0.3);
     /// assert_eq!(AttitudeDoubleIntegrator::new(start)?.orientation(), &start);
@@ -384,7 +384,7 @@ impl<T: RealField + Copy> AttitudeDoubleIntegrator<T> {
     /// ```
     /// use nalgebra::{UnitQuaternion, Vector3};
     /// use orientate::GuidanceError;
-    /// use orientate_sim::plant::AttitudeDoubleIntegrator;
+    /// use orientate_examples::plant::AttitudeDoubleIntegrator;
     ///
     /// let plant = AttitudeDoubleIntegrator::new(UnitQuaternion::<f64>::identity())?;
     /// assert_eq!(plant.angular_velocity(), &Vector3::zeros());
@@ -409,7 +409,7 @@ fn saturate<T: RealField + Copy, const N: usize>(vector: &SVector<T, N>, limit: 
 /// ```
 /// use nalgebra::Vector2;
 /// use orientate::GuidanceError;
-/// use orientate_sim::plant::DoubleIntegrator;
+/// use orientate_examples::plant::DoubleIntegrator;
 ///
 /// let plant = DoubleIntegrator::builder(Vector2::zeros())
 ///     .max_velocity(2.0)
@@ -442,7 +442,7 @@ impl<T: RealField + Copy, const N: usize> DoubleIntegratorBuilder<T, N> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::plant::DoubleIntegrator;
+    /// use orientate_examples::plant::DoubleIntegrator;
     ///
     /// let plant = DoubleIntegrator::builder(Vector1::zeros()).velocity(Vector1::new(1.0)).build()?;
     /// assert_eq!(plant.velocity(), &Vector1::new(1.0));
@@ -469,7 +469,7 @@ impl<T: RealField + Copy, const N: usize> DoubleIntegratorBuilder<T, N> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::plant::DoubleIntegrator;
+    /// use orientate_examples::plant::DoubleIntegrator;
     ///
     /// let builder = DoubleIntegrator::builder(Vector1::zeros()).max_velocity(0.0);
     /// assert_eq!(builder.build(), Err(GuidanceError::InvalidParameter));
@@ -495,7 +495,7 @@ impl<T: RealField + Copy, const N: usize> DoubleIntegratorBuilder<T, N> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::plant::DoubleIntegrator;
+    /// use orientate_examples::plant::DoubleIntegrator;
     ///
     /// let mut plant = DoubleIntegrator::builder(Vector1::zeros()).max_acceleration(1.0).build()?;
     /// plant.step(&Vector1::new(5.0), 1.0)?;
@@ -525,7 +525,7 @@ impl<T: RealField + Copy, const N: usize> DoubleIntegratorBuilder<T, N> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::plant::DoubleIntegrator;
+    /// use orientate_examples::plant::DoubleIntegrator;
     ///
     /// let builder = DoubleIntegrator::builder(Vector1::new(f64::NAN));
     /// assert_eq!(builder.build(), Err(GuidanceError::NonFinite));

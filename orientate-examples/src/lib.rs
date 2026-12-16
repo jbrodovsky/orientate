@@ -1,7 +1,9 @@
-//! Desktop guidance simulation for `orientate` (unpublished).
+//! Worked examples for `orientate` and the simulators that generate their data (unpublished).
 //!
-//! Plants and metrics that every guidance law is verified against in closed loop. It needs
-//! `std` and never ships, so simulation dependencies stay out of the core crate's tree.
+//! The runnable examples live in `examples/` (`cargo run -p orientate-examples --example <name>`).
+//! The modules below are their simulated-data generators: plants and metrics that every guidance
+//! law is verified against in closed loop. The crate needs `std` and never ships, so simulation
+//! dependencies stay out of the core crate's tree.
 //!
 //! - [`plant`]: an $N$-axis double integrator, the baseline plant for configuration-space laws,
 //!   and its rotational counterpart on $SO(3)$ for orientation laws
@@ -20,8 +22,8 @@
 //! ```
 //! use nalgebra::Vector2;
 //! use orientate::{GuidanceError, Setpoint};
-//! use orientate_sim::metrics::TrackingMetrics;
-//! use orientate_sim::plant::DoubleIntegrator;
+//! use orientate_examples::metrics::TrackingMetrics;
+//! use orientate_examples::plant::DoubleIntegrator;
 //!
 //! let setpoint = Setpoint::hold(Vector2::new(1.0, -1.0));
 //! let mut plant = DoubleIntegrator::new(Vector2::zeros())?;

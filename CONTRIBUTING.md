@@ -15,7 +15,7 @@ open an issue first so we can agree on the shape before you write the code.
   a bug.
 - **Propose a feature or guidance law**, using the feature request form. Equations are welcome.
 - **Improve the docs**: the rustdoc, or the user guide in [`docs/`](docs/).
-- **Add a worked example** to `orientate-sim` from a new domain. Examples that reuse the same
+- **Add a worked example** to `orientate-examples` from a new domain. Examples that reuse the same
   building blocks are the best demonstration of the thesis.
 - **Send a pull request** for an open issue.
 
@@ -115,7 +115,7 @@ what its equation says, following the README's
 - **Analytic ground truth:** boundary conditions and limits of generated trajectories,
   cross-track error convergence rates for LOS, and zero-miss intercepts for proportional
   navigation against non-maneuvering targets.
-- **Closed-loop metrics:** tracking error on the $N$-axis double integrator in `orientate-sim`
+- **Closed-loop metrics:** tracking error on the $N$-axis double integrator in `orientate-examples`
   for configuration-space laws; cross-track error, miss distance and time to waypoint, with and
   without wind and current, for vehicle laws.
 - **Safety properties:** `proptest` checks that setpoints stay finite and within limits, that
