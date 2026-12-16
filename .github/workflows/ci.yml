@@ -43,14 +43,14 @@ jobs:
         include:
           - name: default
             flags: ""
-          # orientate-sim needs std and depends on orientate's default features. Cargo unifies
+          # orientate-examples needs std and depends on orientate's default features. Cargo unifies
           # features across the workspace, so it is excluded here or it would turn std back on.
           - name: no_std
-            flags: --exclude orientate-sim --no-default-features
+            flags: --exclude orientate-examples --no-default-features
           - name: serde
             flags: --features orientate/serde
           - name: no_std + serde
-            flags: --exclude orientate-sim --no-default-features --features orientate/serde
+            flags: --exclude orientate-examples --no-default-features --features orientate/serde
     steps:
       - uses: actions/checkout@v7
       - name: Install pinned toolchain
@@ -71,6 +71,21 @@ jobs:
       - run: cargo test --workspace
       # With every optional feature, so the serde round trips and their doctests run too.
       - run: cargo test --workspace --features orientate/serde
+
+  examples:
+    name: examples
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned toolchain
+        run: rustup toolchain install && rustup show
+      - uses: Swatinem/rust-cache@v2
+      # Every worked example runs to completion; one that returns an error fails the job.
+      - name: Run every example
+        run: |
+          for file in orientate-examples/examples/*.rs; do
+            cargo run -p orientate-examples --example "$(basename "$file" .rs)" || exit 1
+          done
 
   coverage:
     name: coverage (tarpaulin)

@@ -24,7 +24,7 @@
 //! use nalgebra::Vector2;
 //! use orientate::vehicle::path::{Line, LineOfSight, PathState};
 //! use orientate::{Guidance, GuidanceError};
-//! use orientate_sim::vehicle::{ConstantDrift, Drift, HeadingAutopilot, Unicycle};
+//! use orientate_examples::vehicle::{ConstantDrift, Drift, HeadingAutopilot, Unicycle};
 //!
 //! let line = Line::new(Vector2::zeros(), Vector2::new(1.0, 0.0))?;
 //! let mut law = LineOfSight::new(20.0)?;
@@ -66,7 +66,7 @@ use orientate::vehicle::{VehicleState, wrap_angle};
 /// use core::f64::consts::{FRAC_PI_2, PI};
 /// use nalgebra::Vector2;
 /// use orientate::GuidanceError;
-/// use orientate_sim::vehicle::Unicycle;
+/// use orientate_examples::vehicle::Unicycle;
 ///
 /// // A half turn at the turn-rate limit traces a semicircle of radius U / r_max = 10.
 /// let mut vehicle = Unicycle::new(Vector2::zeros(), 0.0, 5.0, 0.5)?;
@@ -107,7 +107,7 @@ impl<T: RealField + Copy> Unicycle<T> {
     /// ```
     /// use nalgebra::Vector2;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::vehicle::Unicycle;
+    /// use orientate_examples::vehicle::Unicycle;
     ///
     /// assert!(Unicycle::new(Vector2::zeros(), 0.0, 5.0, 0.5).is_ok());
     /// assert_eq!(Unicycle::new(Vector2::zeros(), 0.0, 0.0, 0.5), Err(GuidanceError::InvalidParameter));
@@ -158,7 +158,7 @@ impl<T: RealField + Copy> Unicycle<T> {
     /// ```
     /// use nalgebra::Vector2;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::vehicle::Unicycle;
+    /// use orientate_examples::vehicle::Unicycle;
     ///
     /// // Heading along the first axis at 5 m/s in a 1 m/s current along the second.
     /// let mut vehicle = Unicycle::new(Vector2::zeros(), 0.0, 5.0, 0.5)?;
@@ -195,7 +195,7 @@ impl<T: RealField + Copy> Unicycle<T> {
     /// ```
     /// use nalgebra::Vector2;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::vehicle::Unicycle;
+    /// use orientate_examples::vehicle::Unicycle;
     ///
     /// assert_eq!(Unicycle::new(Vector2::new(1.0, 2.0), 0.0, 5.0, 0.5)?.position(), &Vector2::new(1.0, 2.0));
     /// # Ok::<(), GuidanceError>(())
@@ -216,7 +216,7 @@ impl<T: RealField + Copy> Unicycle<T> {
     /// use core::f64::consts::PI;
     /// use nalgebra::Vector2;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::vehicle::Unicycle;
+    /// use orientate_examples::vehicle::Unicycle;
     ///
     /// assert!((Unicycle::new(Vector2::zeros(), -PI, 5.0, 0.5)?.heading() - PI).abs() < 1e-15);
     /// # Ok::<(), GuidanceError>(())
@@ -236,7 +236,7 @@ impl<T: RealField + Copy> Unicycle<T> {
     /// ```
     /// use nalgebra::Vector2;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::vehicle::Unicycle;
+    /// use orientate_examples::vehicle::Unicycle;
     ///
     /// assert_eq!(Unicycle::new(Vector2::zeros(), 0.0, 5.0, 0.5)?.speed(), 5.0);
     /// # Ok::<(), GuidanceError>(())
@@ -256,7 +256,7 @@ impl<T: RealField + Copy> Unicycle<T> {
     /// ```
     /// use nalgebra::Vector2;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::vehicle::Unicycle;
+    /// use orientate_examples::vehicle::Unicycle;
     ///
     /// assert_eq!(Unicycle::new(Vector2::zeros(), 0.0, 5.0, 0.5)?.max_turn_rate(), 0.5);
     /// # Ok::<(), GuidanceError>(())
@@ -284,7 +284,7 @@ impl<T: RealField + Copy> Unicycle<T> {
     /// ```
     /// use nalgebra::Vector2;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::vehicle::Unicycle;
+    /// use orientate_examples::vehicle::Unicycle;
     ///
     /// let vehicle = Unicycle::new(Vector2::zeros(), 0.0, 5.0, 0.5)?;
     /// assert_eq!(vehicle.ground_velocity(&Vector2::new(-1.0, 1.0)), Vector2::new(4.0, 1.0));
@@ -309,7 +309,7 @@ impl<T: RealField + Copy> Unicycle<T> {
     /// ```
     /// use nalgebra::Vector2;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::vehicle::Unicycle;
+    /// use orientate_examples::vehicle::Unicycle;
     ///
     /// let vehicle = Unicycle::new(Vector2::new(3.0, 4.0), 0.0, 5.0, 0.5)?;
     /// let state = vehicle.vehicle_state(&Vector2::zeros());
@@ -337,7 +337,7 @@ impl<T: RealField + Copy> Unicycle<T> {
 /// ```
 /// use orientate::GuidanceError;
 /// use orientate::vehicle::path::CourseSetpoint;
-/// use orientate_sim::vehicle::HeadingAutopilot;
+/// use orientate_examples::vehicle::HeadingAutopilot;
 ///
 /// let autopilot = HeadingAutopilot::new(2.0_f64)?;
 /// // 0.1 rad left of the command, which is turning at 0.05 rad/s.
@@ -370,7 +370,7 @@ impl<T: RealField + Copy> HeadingAutopilot<T> {
     ///
     /// ```
     /// use orientate::GuidanceError;
-    /// use orientate_sim::vehicle::HeadingAutopilot;
+    /// use orientate_examples::vehicle::HeadingAutopilot;
     ///
     /// assert_eq!(HeadingAutopilot::new(-1.0), Err(GuidanceError::InvalidParameter));
     /// ```
@@ -388,7 +388,7 @@ impl<T: RealField + Copy> HeadingAutopilot<T> {
     ///
     /// ```
     /// use orientate::GuidanceError;
-    /// use orientate_sim::vehicle::HeadingAutopilot;
+    /// use orientate_examples::vehicle::HeadingAutopilot;
     ///
     /// assert_eq!(HeadingAutopilot::new(2.0)?.gain(), 2.0);
     /// # Ok::<(), GuidanceError>(())
@@ -419,7 +419,7 @@ impl<T: RealField + Copy> HeadingAutopilot<T> {
     /// use core::f64::consts::PI;
     /// use orientate::GuidanceError;
     /// use orientate::vehicle::path::CourseSetpoint;
-    /// use orientate_sim::vehicle::HeadingAutopilot;
+    /// use orientate_examples::vehicle::HeadingAutopilot;
     ///
     /// // From just left of pi to just right of -pi is a small turn, not nearly a full one.
     /// let autopilot = HeadingAutopilot::new(1.0)?;
@@ -449,7 +449,7 @@ impl<T: RealField + Copy> HeadingAutopilot<T> {
 /// ```
 /// use nalgebra::Vector2;
 /// use orientate::GuidanceError;
-/// use orientate_sim::vehicle::Drift;
+/// use orientate_examples::vehicle::Drift;
 ///
 /// struct RisingTide;
 ///
@@ -490,7 +490,7 @@ pub trait Drift {
     /// ```
     /// use nalgebra::Vector2;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::vehicle::{ConstantDrift, Drift};
+    /// use orientate_examples::vehicle::{ConstantDrift, Drift};
     ///
     /// let current = ConstantDrift::new(Vector2::new(0.5, 0.0))?;
     /// assert_eq!(current.velocity(1e3)?, Vector2::new(0.5, 0.0));
@@ -506,7 +506,7 @@ pub trait Drift {
 /// ```
 /// use nalgebra::Vector2;
 /// use orientate::GuidanceError;
-/// use orientate_sim::vehicle::{ConstantDrift, Drift};
+/// use orientate_examples::vehicle::{ConstantDrift, Drift};
 ///
 /// let current = ConstantDrift::new(Vector2::new(0.0, -1.5))?;
 /// assert_eq!(current.velocity(0.0)?, current.velocity(60.0)?);
@@ -537,7 +537,7 @@ impl<T: RealField + Copy> ConstantDrift<T> {
     /// ```
     /// use nalgebra::Vector2;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::vehicle::ConstantDrift;
+    /// use orientate_examples::vehicle::ConstantDrift;
     ///
     /// assert_eq!(ConstantDrift::new(Vector2::new(f64::NAN, 0.0)), Err(GuidanceError::NonFinite));
     /// ```
@@ -571,7 +571,7 @@ impl<T: RealField + Copy> Drift for ConstantDrift<T> {
 /// ```
 /// use nalgebra::Vector2;
 /// use orientate::GuidanceError;
-/// use orientate_sim::vehicle::{Drift, GustingDrift};
+/// use orientate_examples::vehicle::{Drift, GustingDrift};
 ///
 /// let wind = GustingDrift::new(Vector2::new(2.0, 0.0), Vector2::new(0.0, 3.0), 10.0)?;
 /// assert_eq!(wind.velocity(0.0)?, Vector2::new(2.0, 0.0));
@@ -608,7 +608,7 @@ impl<T: RealField + Copy> GustingDrift<T> {
     /// ```
     /// use nalgebra::Vector2;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::vehicle::GustingDrift;
+    /// use orientate_examples::vehicle::GustingDrift;
     ///
     /// assert_eq!(
     ///     GustingDrift::new(Vector2::zeros(), Vector2::new(1.0, 0.0), 0.0),

@@ -9,12 +9,12 @@
 //! for the end effector: the example also reports how far the end effector strays from the
 //! straight chord between its start and end.
 //!
-//! Run it with `cargo run -p orientate-sim --example two_link_arm`.
+//! Run it with `cargo run -p orientate-examples --example two_link_arm`.
 
 use nalgebra::Vector2;
 use orientate::{Guidance, GuidanceError, LinearSegment, Reference, Sampler, Setpoint};
-use orientate_sim::arm::TwoLinkArm;
-use orientate_sim::metrics::{AxisLimits, LimitMetrics, TrackingMetrics};
+use orientate_examples::arm::TwoLinkArm;
+use orientate_examples::metrics::{AxisLimits, LimitMetrics, TrackingMetrics};
 
 fn main() -> Result<(), GuidanceError> {
     let time_step = 0.001;

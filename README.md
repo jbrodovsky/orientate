@@ -46,7 +46,7 @@ Non-goals for v1, stated up front to prevent scope creep:
 - Inverse kinematics. Mapping a Cartesian goal to joint angles belongs in the arm's own crate;
   `orientate` takes joint-space waypoints
 - Robot and vehicle dynamics models. Guidance is kinematic; dynamics belong in the controller or
-  the platform's crate, or in `orientate-sim` as examples
+  the platform's crate, or in `orientate-examples` as examples
 - Collision checking. The planner guarantees a collision-free path; `orientate` follows it
 - State estimation. That is `estimate`'s job
 - Low-level control. That is `regulate`'s job; `orientate` stops at the setpoint
@@ -109,14 +109,14 @@ pub trait Guidance {
 ### Crate layout
 
 ```
-orientate/       core: Guidance, Setpoint, Waypoint, Trajectory, GuidanceError; vehicle laws (no_std, no heap)
-orientate-sim/   desktop simulator: plants, a 2-link arm, tracking and limit metrics (unpublished)
-xtask/           repository tooling (`cargo xtask doc-lint`)
-docs/            user guide (MkDocs); docs/design.md records design decisions
+orientate/           core: Guidance, Setpoint, Waypoint, Trajectory, GuidanceError; vehicle laws (no_std, no heap)
+orientate-examples/  worked examples and their simulated data: plants, a 2-link arm, a unicycle, metrics (unpublished)
+xtask/               repository tooling (`cargo xtask doc-lint`)
+docs/                user guide (MkDocs); docs/design.md records design decisions
 ```
 
 To see a joint-space move on the planar arm, with its tracking error and joint-limit checks, run
-`cargo run -p orientate-sim --example two_link_arm`.
+`cargo run -p orientate-examples --example two_link_arm`.
 
 ## Feature flags
 
@@ -156,7 +156,7 @@ Every guidance law merges only with evidence that it does what its equation says
   under a constant current; PN gives zero miss distance against a non-maneuvering target.
 - **Simulated scenarios:** tracking error on an N-axis double integrator and a 2-link arm;
   cross-track error, miss distance and time to waypoint for vehicles, with wind, current and
-  maneuvering targets, all in `orientate-sim`.
+  maneuvering targets, all in `orientate-examples`.
 - **Safety properties:** property-based tests (`proptest`) that setpoints stay finite and within
   limits for any finite input, that fixed-capacity storage never indexes past its capacity, and
   that a failed call leaves the guidance state unchanged.
@@ -165,11 +165,11 @@ Every guidance law merges only with evidence that it does what its equation says
 ## Layout
 
 ```
-orientate/       core crate (no_std, no heap): contracts, guidance laws, GuidanceError
-orientate-sim/   desktop guidance simulator (unpublished)
-xtask/           repository tooling (`cargo xtask doc-lint`)
-docs/            user guide (MkDocs); docs/design.md records design decisions
-mkdocs.yml       docs site config
+orientate/           core crate (no_std, no heap): contracts, guidance laws, GuidanceError
+orientate-examples/  worked examples and the simulators that generate their data (unpublished)
+xtask/               repository tooling (`cargo xtask doc-lint`)
+docs/                user guide (MkDocs); docs/design.md records design decisions
+mkdocs.yml           docs site config
 ```
 
 Preview the docs with `uvx --with-requirements docs/requirements.txt mkdocs serve`.

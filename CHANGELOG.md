@@ -10,9 +10,16 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Added
 
-- `vehicle::wrap_angle` is public. `orientate-sim` wrapped headings with its own copy, which used
-  a plain `%` rather than the library's round-to-nearest-turn reduction, so the closed-loop
-  checks were not run against the function the guidance laws use. The sim's copy is gone.
+- `vehicle::wrap_angle` is public. `orientate-examples` wrapped headings with its own copy, which
+  used a plain `%` rather than the library's round-to-nearest-turn reduction, so the closed-loop
+  checks were not run against the function the guidance laws use. Its copy is gone.
+
+### Changed
+
+- The unpublished `orientate-sim` crate is now `orientate-examples`, matching `estimate-examples`:
+  the worked examples and the plants, disturbances and metrics that simulate their data. Import
+  paths change from `orientate_sim::` to `orientate_examples::`; the core crate is unaffected.
+  CI and `just ci` gain an `examples` job that runs every example.
 
 ## [0.3.0] - 2026-12-14
 
