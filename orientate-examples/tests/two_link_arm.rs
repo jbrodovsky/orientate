@@ -7,8 +7,8 @@
 
 use nalgebra::{SVector, Vector2};
 use orientate::{Guidance, GuidanceError, LinearSegment, Reference, Sampler, Setpoint};
-use orientate_sim::arm::TwoLinkArm;
-use orientate_sim::metrics::{AxisLimits, LimitMetrics, TrackingMetrics};
+use orientate_examples::arm::TwoLinkArm;
+use orientate_examples::metrics::{AxisLimits, LimitMetrics, TrackingMetrics};
 
 /// The time step of every run, in seconds.
 const TIME_STEP: f64 = 0.001;

@@ -8,8 +8,11 @@ the three crates are meant to feel like one stack.
 ## Resolved
 
 1. **Workspace shape (inherited):** a `no_std` core crate (`orientate`), an unpublished
-   desktop crate built on top of it (`orientate-sim`), and `xtask` for repository tooling. The
-   same lint policy, doc-comment template, CI jobs and `justfile` as `estimate` and `regulate`.
+   examples crate built on top of it (`orientate-examples`), and `xtask` for repository tooling.
+   The examples crate holds the worked examples and the plants that generate their simulated
+   data; it needs `std` and never ships, so its dependencies stay out of the core's tree. It
+   replaced `orientate-sim` (2026-12-16) to match `estimate-examples`. The same lint policy,
+   doc-comment template, CI jobs and `justfile` as `estimate` and `regulate`.
 2. **Errors (inherited):** one non-generic `GuidanceError` (`Copy`, `Eq`, `#[non_exhaustive]`,
    payloads only `usize`). New variants land with the guidance law that returns them.
 3. **Unchanged-on-error contract (inherited):** a guidance law that returns `Err` leaves its
@@ -58,7 +61,7 @@ the three crates are meant to feel like one stack.
     plain-data type, `Setpoint<T, N>` (position, velocity, acceleration with feedforward), that
     every configuration-space law returns (`Setpoint<C>` since decision 27). Vehicle laws define their own (course, lateral
     acceleration). Matching `regulate`'s inputs is checked when the two are wired together in
-    `orientate-sim`, not by a type dependency.
+    `orientate-examples`, not by a type dependency.
 14. **Validated plain data.** `Waypoint` and `Trajectory` are `Copy` plain data with private
     fields and getters: their constructors check finiteness and ranges once, so every consumer
     can rely on them. `Setpoint` is output, so its fields are public.
@@ -126,7 +129,7 @@ the three crates are meant to feel like one stack.
     per-axis body-rate limits convert to path-parameter limits exactly as for a line; a limit on
     $\lVert \omega \rVert$ instead is a scaling built with the limits divided by the angle. If
     $q_f$ is on the far hemisphere the segment ends at $-q_f$, the same rotation, so the
-    quaternion stays continuous; both ends are exact. `orientate-sim` gains the matching plant,
+    quaternion stays continuous; both ends are exact. `orientate-examples` gains the matching plant,
     a rotational double integrator on $SO(3)$. With the `serde` feature `OrientationSetpoint` is
     plain data like `Setpoint` (decision 20), with the quaternion as $[x, y, z, w]$. nalgebra
     reads a `UnitQuaternion` without normalizing it, so the orientation is read through
@@ -155,7 +158,7 @@ the three crates are meant to feel like one stack.
     `SVector<T, N>`, and the caller states the frame, as in the core. orientate stays a narrow,
     state-agnostic backend that callers adapt to their own vehicle, so domain- and frame-specific
     features are cut rather than added: no `Ned`/`Enu` types, no geodetic coordinates, no MAVLink
-    mission items, and no named vehicle models (#16 is closed; `orientate-sim` models a generic
+    mission items, and no named vehicle models (#16 is closed; `orientate-examples` models a generic
     unicycle with an additive drift velocity instead). In the plane, angles run from the first
     axis toward the second, so the course is $\chi = \operatorname{atan2}(v_2, v_1)$: the compass
     course in (north, east) and the mathematical angle in (east, north). `Turn::Positive` turns
@@ -181,7 +184,7 @@ the three crates are meant to feel like one stack.
     method is generic, for any hold that ends on something the sequencer can't see. Loiter
     radius and direction stay with the caller rather than in `Waypoint`, which knows nothing of
     vehicles (decision 9).
-26. **Vehicle simulation (#8, #15).** `orientate-sim` gains a kinematic unicycle: a constant
+26. **Vehicle simulation (#8, #15).** `orientate-examples` gains a kinematic unicycle: a constant
     speed through the medium and a limited turn rate, integrated exactly for a turn rate and
     drift held over the step. A `HeadingAutopilot` steers its heading, not its course over the
     ground, onto the commanded course, so a crosswind or current makes it crab, as a vehicle

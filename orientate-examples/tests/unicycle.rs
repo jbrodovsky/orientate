@@ -14,8 +14,8 @@ use orientate::vehicle::path::{
     VectorField,
 };
 use orientate::{Guidance, GuidanceError, Mission, Progress, Sequencer, SwitchingRule, Waypoint};
-use orientate_sim::metrics::{CrossTrackMetrics, WaypointTimes};
-use orientate_sim::vehicle::{ConstantDrift, Drift, GustingDrift, HeadingAutopilot, Unicycle};
+use orientate_examples::metrics::{CrossTrackMetrics, WaypointTimes};
+use orientate_examples::vehicle::{ConstantDrift, Drift, GustingDrift, HeadingAutopilot, Unicycle};
 
 /// The speed through the water used throughout, in m/s.
 const SPEED: f64 = 5.0;

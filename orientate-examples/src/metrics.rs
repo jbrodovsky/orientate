@@ -11,7 +11,7 @@
 //! ```
 //! use nalgebra::Vector2;
 //! use orientate::{GuidanceError, Setpoint};
-//! use orientate_sim::metrics::{AxisLimits, LimitMetrics, TrackingMetrics};
+//! use orientate_examples::metrics::{AxisLimits, LimitMetrics, TrackingMetrics};
 //!
 //! let mut tracking = TrackingMetrics::new();
 //! tracking.record(&Vector2::new(0.0, 0.0), &Vector2::new(3.0, 4.0))?;
@@ -41,7 +41,7 @@ use orientate::{GuidanceError, Progress, Setpoint};
 /// ```
 /// use nalgebra::Vector1;
 /// use orientate::GuidanceError;
-/// use orientate_sim::metrics::TrackingMetrics;
+/// use orientate_examples::metrics::TrackingMetrics;
 ///
 /// let mut metrics = TrackingMetrics::new();
 /// metrics.record(&Vector1::new(1.0), &Vector1::new(0.0))?;
@@ -73,7 +73,7 @@ impl<T: RealField + Copy> TrackingMetrics<T> {
     /// # Examples
     ///
     /// ```
-    /// use orientate_sim::metrics::TrackingMetrics;
+    /// use orientate_examples::metrics::TrackingMetrics;
     ///
     /// assert_eq!(TrackingMetrics::<f64>::new().rms_error(), None);
     /// ```
@@ -112,7 +112,7 @@ impl<T: RealField + Copy> TrackingMetrics<T> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::metrics::TrackingMetrics;
+    /// use orientate_examples::metrics::TrackingMetrics;
     ///
     /// let mut metrics = TrackingMetrics::new();
     /// let result = metrics.record(&Vector1::new(f64::NAN), &Vector1::new(0.0));
@@ -144,7 +144,7 @@ impl<T: RealField + Copy> TrackingMetrics<T> {
     /// # Examples
     ///
     /// ```
-    /// use orientate_sim::metrics::TrackingMetrics;
+    /// use orientate_examples::metrics::TrackingMetrics;
     ///
     /// assert_eq!(TrackingMetrics::<f32>::new().samples(), 0);
     /// ```
@@ -163,7 +163,7 @@ impl<T: RealField + Copy> TrackingMetrics<T> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::metrics::TrackingMetrics;
+    /// use orientate_examples::metrics::TrackingMetrics;
     ///
     /// let mut metrics = TrackingMetrics::new();
     /// metrics.record(&Vector1::new(2.0), &Vector1::new(0.0))?;
@@ -186,7 +186,7 @@ impl<T: RealField + Copy> TrackingMetrics<T> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::metrics::TrackingMetrics;
+    /// use orientate_examples::metrics::TrackingMetrics;
     ///
     /// let mut metrics = TrackingMetrics::new();
     /// metrics.record(&Vector1::new(-3.0), &Vector1::new(0.0))?;
@@ -213,7 +213,7 @@ impl<T: RealField + Copy> TrackingMetrics<T> {
 /// ```
 /// use nalgebra::Vector2;
 /// use orientate::GuidanceError;
-/// use orientate_sim::metrics::AxisLimits;
+/// use orientate_examples::metrics::AxisLimits;
 ///
 /// let limits = AxisLimits::new(
 ///     Vector2::new(-2.5, -2.6),
@@ -257,7 +257,7 @@ impl<T: RealField + Copy, const N: usize> AxisLimits<T, N> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::metrics::AxisLimits;
+    /// use orientate_examples::metrics::AxisLimits;
     ///
     /// let (one, two) = (Vector1::new(1.0), Vector1::new(2.0));
     /// assert!(AxisLimits::new(one, two, one, one).is_ok());
@@ -302,7 +302,7 @@ impl<T: RealField + Copy, const N: usize> AxisLimits<T, N> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::metrics::AxisLimits;
+    /// use orientate_examples::metrics::AxisLimits;
     ///
     /// let one = Vector1::new(1.0);
     /// assert_eq!(AxisLimits::new(-one, one, one, one)?.lower(), &-one);
@@ -323,7 +323,7 @@ impl<T: RealField + Copy, const N: usize> AxisLimits<T, N> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::metrics::AxisLimits;
+    /// use orientate_examples::metrics::AxisLimits;
     ///
     /// let one = Vector1::new(1.0);
     /// assert_eq!(AxisLimits::new(-one, one, one, one)?.upper(), &one);
@@ -344,7 +344,7 @@ impl<T: RealField + Copy, const N: usize> AxisLimits<T, N> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::metrics::AxisLimits;
+    /// use orientate_examples::metrics::AxisLimits;
     ///
     /// let one = Vector1::new(1.0);
     /// assert_eq!(AxisLimits::new(-one, one, one * 3.0, one)?.max_velocity(), &Vector1::new(3.0));
@@ -365,7 +365,7 @@ impl<T: RealField + Copy, const N: usize> AxisLimits<T, N> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::metrics::AxisLimits;
+    /// use orientate_examples::metrics::AxisLimits;
     ///
     /// let one = Vector1::new(1.0);
     /// assert_eq!(AxisLimits::new(-one, one, one, one * 4.0)?.max_acceleration(), &Vector1::new(4.0));
@@ -396,7 +396,7 @@ impl<T: RealField + Copy, const N: usize> AxisLimits<T, N> {
 /// ```
 /// use nalgebra::Vector1;
 /// use orientate::{GuidanceError, Setpoint};
-/// use orientate_sim::metrics::{AxisLimits, LimitMetrics};
+/// use orientate_examples::metrics::{AxisLimits, LimitMetrics};
 ///
 /// let one = Vector1::new(1.0);
 /// let mut metrics = LimitMetrics::new(AxisLimits::new(-one, one, one, one)?);
@@ -432,7 +432,7 @@ impl<T: RealField + Copy, const N: usize> LimitMetrics<T, N> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::metrics::{AxisLimits, LimitMetrics};
+    /// use orientate_examples::metrics::{AxisLimits, LimitMetrics};
     ///
     /// let one = Vector1::new(1.0);
     /// let metrics = LimitMetrics::new(AxisLimits::new(-one, one, one, one)?);
@@ -471,7 +471,7 @@ impl<T: RealField + Copy, const N: usize> LimitMetrics<T, N> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::{GuidanceError, Setpoint};
-    /// use orientate_sim::metrics::{AxisLimits, LimitMetrics};
+    /// use orientate_examples::metrics::{AxisLimits, LimitMetrics};
     ///
     /// let one = Vector1::new(1.0);
     /// let mut metrics = LimitMetrics::new(AxisLimits::new(-one, one, one, one)?);
@@ -518,7 +518,7 @@ impl<T: RealField + Copy, const N: usize> LimitMetrics<T, N> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::GuidanceError;
-    /// use orientate_sim::metrics::{AxisLimits, LimitMetrics};
+    /// use orientate_examples::metrics::{AxisLimits, LimitMetrics};
     ///
     /// let one = Vector1::new(1.0);
     /// let limits = AxisLimits::new(-one, one, one, one)?;
@@ -540,7 +540,7 @@ impl<T: RealField + Copy, const N: usize> LimitMetrics<T, N> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::{GuidanceError, Setpoint};
-    /// use orientate_sim::metrics::{AxisLimits, LimitMetrics};
+    /// use orientate_examples::metrics::{AxisLimits, LimitMetrics};
     ///
     /// let one = Vector1::new(1.0);
     /// let mut metrics = LimitMetrics::new(AxisLimits::new(-one, one, one, one)?);
@@ -563,7 +563,7 @@ impl<T: RealField + Copy, const N: usize> LimitMetrics<T, N> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::{GuidanceError, Setpoint};
-    /// use orientate_sim::metrics::{AxisLimits, LimitMetrics};
+    /// use orientate_examples::metrics::{AxisLimits, LimitMetrics};
     ///
     /// let one = Vector1::new(1.0);
     /// let mut metrics = LimitMetrics::new(AxisLimits::new(-one, one, one, one)?);
@@ -586,7 +586,7 @@ impl<T: RealField + Copy, const N: usize> LimitMetrics<T, N> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::{GuidanceError, Setpoint};
-    /// use orientate_sim::metrics::{AxisLimits, LimitMetrics};
+    /// use orientate_examples::metrics::{AxisLimits, LimitMetrics};
     ///
     /// let one = Vector1::new(1.0);
     /// let mut metrics = LimitMetrics::new(AxisLimits::new(-one, one, one, one)?);
@@ -609,7 +609,7 @@ impl<T: RealField + Copy, const N: usize> LimitMetrics<T, N> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::{GuidanceError, Setpoint};
-    /// use orientate_sim::metrics::{AxisLimits, LimitMetrics};
+    /// use orientate_examples::metrics::{AxisLimits, LimitMetrics};
     ///
     /// let one = Vector1::new(1.0);
     /// let mut metrics = LimitMetrics::new(AxisLimits::new(-one, one, one, one)?);
@@ -632,7 +632,7 @@ impl<T: RealField + Copy, const N: usize> LimitMetrics<T, N> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::{GuidanceError, Setpoint};
-    /// use orientate_sim::metrics::{AxisLimits, LimitMetrics};
+    /// use orientate_examples::metrics::{AxisLimits, LimitMetrics};
     ///
     /// let one = Vector1::new(1.0);
     /// let mut metrics = LimitMetrics::new(AxisLimits::new(-one, one, one, one)?);
@@ -669,7 +669,7 @@ fn magnitude_excess<T: RealField + Copy, const N: usize>(values: &SVector<T, N>,
 ///
 /// ```
 /// use orientate::GuidanceError;
-/// use orientate_sim::metrics::CrossTrackMetrics;
+/// use orientate_examples::metrics::CrossTrackMetrics;
 ///
 /// let mut metrics = CrossTrackMetrics::new();
 /// metrics.record(-3.0)?;
@@ -703,7 +703,7 @@ impl<T: RealField + Copy> CrossTrackMetrics<T> {
     /// # Examples
     ///
     /// ```
-    /// use orientate_sim::metrics::CrossTrackMetrics;
+    /// use orientate_examples::metrics::CrossTrackMetrics;
     ///
     /// assert_eq!(CrossTrackMetrics::<f64>::new().max_error(), None);
     /// ```
@@ -740,7 +740,7 @@ impl<T: RealField + Copy> CrossTrackMetrics<T> {
     ///
     /// ```
     /// use orientate::GuidanceError;
-    /// use orientate_sim::metrics::CrossTrackMetrics;
+    /// use orientate_examples::metrics::CrossTrackMetrics;
     ///
     /// let mut metrics = CrossTrackMetrics::new();
     /// assert_eq!(metrics.record(f64::NAN), Err(GuidanceError::NonFinite));
@@ -767,7 +767,7 @@ impl<T: RealField + Copy> CrossTrackMetrics<T> {
     /// # Examples
     ///
     /// ```
-    /// use orientate_sim::metrics::CrossTrackMetrics;
+    /// use orientate_examples::metrics::CrossTrackMetrics;
     ///
     /// assert_eq!(CrossTrackMetrics::<f32>::new().samples(), 0);
     /// ```
@@ -785,7 +785,7 @@ impl<T: RealField + Copy> CrossTrackMetrics<T> {
     ///
     /// ```
     /// use orientate::GuidanceError;
-    /// use orientate_sim::metrics::CrossTrackMetrics;
+    /// use orientate_examples::metrics::CrossTrackMetrics;
     ///
     /// let mut metrics = CrossTrackMetrics::new();
     /// metrics.record(-2.0)?;
@@ -807,7 +807,7 @@ impl<T: RealField + Copy> CrossTrackMetrics<T> {
     ///
     /// ```
     /// use orientate::GuidanceError;
-    /// use orientate_sim::metrics::CrossTrackMetrics;
+    /// use orientate_examples::metrics::CrossTrackMetrics;
     ///
     /// let mut metrics = CrossTrackMetrics::new();
     /// metrics.record(-4.0)?;
@@ -829,7 +829,7 @@ impl<T: RealField + Copy> CrossTrackMetrics<T> {
     ///
     /// ```
     /// use orientate::GuidanceError;
-    /// use orientate_sim::metrics::CrossTrackMetrics;
+    /// use orientate_examples::metrics::CrossTrackMetrics;
     ///
     /// let mut metrics = CrossTrackMetrics::new();
     /// metrics.record(-0.5)?;
@@ -853,7 +853,7 @@ impl<T: RealField + Copy> CrossTrackMetrics<T> {
 /// ```
 /// use nalgebra::Vector1;
 /// use orientate::{Guidance, GuidanceError, Mission, Sequencer, SwitchingRule, Waypoint};
-/// use orientate_sim::metrics::WaypointTimes;
+/// use orientate_examples::metrics::WaypointTimes;
 ///
 /// let mission = Mission::<Vector1<f64>, 4>::from_waypoints(&[
 ///     Waypoint::new(Vector1::new(1.0), 0.1)?,
@@ -888,7 +888,7 @@ impl<T: RealField + Copy> WaypointTimes<T> {
     /// # Examples
     ///
     /// ```
-    /// use orientate_sim::metrics::WaypointTimes;
+    /// use orientate_examples::metrics::WaypointTimes;
     ///
     /// assert_eq!(WaypointTimes::<f64>::new(3).times().len(), 0);
     /// ```
@@ -919,7 +919,7 @@ impl<T: RealField + Copy> WaypointTimes<T> {
     /// ```
     /// use nalgebra::Vector2;
     /// use orientate::{GuidanceError, Progress, Waypoint};
-    /// use orientate_sim::metrics::WaypointTimes;
+    /// use orientate_examples::metrics::WaypointTimes;
     ///
     /// let mut times = WaypointTimes::new(4);
     /// let waypoint = Waypoint::new(Vector2::new(5.0, 0.0), 1.0)?;
@@ -956,7 +956,7 @@ impl<T: RealField + Copy> WaypointTimes<T> {
     /// ```
     /// use nalgebra::Vector1;
     /// use orientate::{GuidanceError, Progress, Waypoint};
-    /// use orientate_sim::metrics::WaypointTimes;
+    /// use orientate_examples::metrics::WaypointTimes;
     ///
     /// let mut times = WaypointTimes::new(2);
     /// let waypoint = Waypoint::new(Vector1::new(1.0), 0.5)?;
@@ -977,7 +977,7 @@ impl<T: RealField + Copy> WaypointTimes<T> {
     /// # Examples
     ///
     /// ```
-    /// use orientate_sim::metrics::WaypointTimes;
+    /// use orientate_examples::metrics::WaypointTimes;
     ///
     /// assert!(WaypointTimes::<f64>::new(0).is_complete());
     /// assert!(!WaypointTimes::<f64>::new(1).is_complete());

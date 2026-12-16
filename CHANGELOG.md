@@ -37,6 +37,10 @@ minor version bump (0.x) may contain breaking changes.
   configuration can't promise.
 - Waypoints, missions and sequencers work on orientations, with acceptance radii in radians.
 - docs/design.md: decision 27 reverses decision 16.
+- The unpublished `orientate-sim` crate is now `orientate-examples`, matching `estimate-examples`:
+  the worked examples and the plants, disturbances and metrics that simulate their data. Import
+  paths change from `orientate_sim::` to `orientate_examples::`; the core crate is unaffected.
+  CI and `just ci` gain an `examples` job that runs every example.
 
 ### Removed
 
