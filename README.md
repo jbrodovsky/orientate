@@ -1,3 +1,20 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/jbrodovsky/orientate/main/docs/assets/brand/banner-dark.svg">
+    <img alt="orientate: Guidance in Rust. Written the way the math is written." src="https://raw.githubusercontent.com/jbrodovsky/orientate/main/docs/assets/brand/banner-light.svg" width="100%">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="https://crates.io/crates/orientate"><img alt="crates.io" src="https://img.shields.io/crates/v/orientate?style=flat-square&logo=rust&color=6A43D6"></a>
+  <a href="https://docs.rs/orientate"><img alt="docs.rs" src="https://img.shields.io/docsrs/orientate?style=flat-square&logo=docsdotrs&label=docs.rs"></a>
+  <a href="https://github.com/jbrodovsky/orientate/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/jbrodovsky/orientate/ci.yml?branch=main&style=flat-square&logo=github&label=CI"></a>
+  <a href="https://jbrodovsky.github.io/orientate/"><img alt="user guide" src="https://img.shields.io/badge/guide-GitHub%20Pages-6A43D6?style=flat-square&logo=materialformkdocs&logoColor=white"></a>
+  <a href="https://docs.rs/orientate"><img alt="no_std, allocation-free" src="https://img.shields.io/badge/no__std-allocation--free-6A43D6?style=flat-square"></a>
+  <a href="https://github.com/jbrodovsky/orientate/blob/main/rust-toolchain.toml"><img alt="MSRV" src="https://img.shields.io/crates/msrv/orientate?style=flat-square&label=MSRV"></a>
+  <a href="https://github.com/jbrodovsky/orientate#license"><img alt="license" src="https://img.shields.io/crates/l/orientate?style=flat-square"></a>
+</p>
+
 # orientate
 
 Guidance in Rust, written the way the math is written: waypoints, trajectories and guidance laws
