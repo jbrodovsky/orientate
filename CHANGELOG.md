@@ -8,6 +8,11 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+### Documentation
+
+- Brand pass: a logo, a README banner (light and dark) with badges, and a user guide restyled in
+  the crate's accent colour, in a look shared with its companion crates.
+
 ### Added
 
 - `vehicle::wrap_angle` is public. `orientate-examples` wrapped headings with its own copy, which

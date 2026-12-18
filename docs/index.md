@@ -1,4 +1,15 @@
-# orientate
+# orientate { .crate-title }
+
+<div class="crate-hero" markdown>
+
+![orientate: Guidance in Rust. Written the way the math is written.](assets/brand/banner-light.svg#only-light)
+![orientate: Guidance in Rust. Written the way the math is written.](assets/brand/banner-dark.svg#only-dark)
+
+[Read the design](design.md){ .md-button .md-button--primary }
+[API reference](https://docs.rs/orientate){ .md-button }
+[crates.io](https://crates.io/crates/orientate){ .md-button }
+
+</div>
 
 Guidance in Rust, written the way the math is written: waypoints, trajectories and guidance laws
 that don't care what the state is.
