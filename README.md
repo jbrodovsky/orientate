@@ -6,11 +6,11 @@
 </p>
 
 <p align="center">
-  <a href="https://crates.io/crates/orientate"><img alt="crates.io" src="https://img.shields.io/crates/v/orientate?style=flat-square&logo=rust&color=6A43D6"></a>
+  <a href="https://crates.io/crates/orientate"><img alt="crates.io" src="https://img.shields.io/crates/v/orientate?style=flat-square&logo=rust&color=1C7A4F"></a>
   <a href="https://docs.rs/orientate"><img alt="docs.rs" src="https://img.shields.io/docsrs/orientate?style=flat-square&logo=docsdotrs&label=docs.rs"></a>
   <a href="https://github.com/jbrodovsky/orientate/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/jbrodovsky/orientate/ci.yml?branch=main&style=flat-square&logo=github&label=CI"></a>
-  <a href="https://jbrodovsky.github.io/orientate/"><img alt="user guide" src="https://img.shields.io/badge/guide-GitHub%20Pages-6A43D6?style=flat-square&logo=materialformkdocs&logoColor=white"></a>
-  <a href="https://docs.rs/orientate"><img alt="no_std, allocation-free" src="https://img.shields.io/badge/no__std-allocation--free-6A43D6?style=flat-square"></a>
+  <a href="https://jbrodovsky.github.io/orientate/"><img alt="user guide" src="https://img.shields.io/badge/guide-GitHub%20Pages-1C7A4F?style=flat-square&logo=materialformkdocs&logoColor=white"></a>
+  <a href="https://docs.rs/orientate"><img alt="no_std, allocation-free" src="https://img.shields.io/badge/no__std-allocation--free-1C7A4F?style=flat-square"></a>
   <a href="https://github.com/jbrodovsky/orientate/blob/main/rust-toolchain.toml"><img alt="MSRV" src="https://img.shields.io/crates/msrv/orientate?style=flat-square&label=MSRV"></a>
   <a href="https://github.com/jbrodovsky/orientate#license"><img alt="license" src="https://img.shields.io/crates/l/orientate?style=flat-square"></a>
 </p>
