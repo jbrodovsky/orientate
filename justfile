@@ -67,6 +67,13 @@ doc-lint:
 user-guide:
     uvx --with-requirements docs/requirements.txt mkdocs build --strict
 
+# Not a CI job. Rebuilds on every change to docs/ or mkdocs.yml; `just serve localhost:8001` picks
+# another address.
+#
+# Serve the user guide at http://localhost:8000 with live reload.
+serve address="localhost:8000":
+    uvx --with-requirements docs/requirements.txt mkdocs serve --strict --dev-addr {{address}}
+
 # bare metal (thumbv7em-none-eabihf): any std use in the core, or in serde through it, fails
 # to link.
 bare-metal:
