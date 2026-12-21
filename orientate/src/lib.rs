@@ -7,9 +7,10 @@
 //! your own. It is `no_std`, never allocates and never
 //! panics, so the same code runs in a simulation and on a microcontroller.
 //!
-//! **Status:** pre-release. The contracts are in place, with the first configuration-space laws:
-//! a [`Sampler`] playing back a [`LinearSegment`], and a [`Sequencer`] walking a [`Mission`].
-//! More laws arrive as laid out in the README roadmap.
+//! **Status:** 0.x, so a minor version may break the API (see the changelog). In place:
+//! configuration-space laws, a [`Sampler`] playing back a [`LinearSegment`] or [`ViaPoints`] and
+//! a [`Sequencer`] walking a [`Mission`], and vehicle path following in [`vehicle::path`].
+//! Homing in [`vehicle::pronav`] is a placeholder until v0.4.
 //!
 //! - [`configuration`]: the [`Configuration`] trait, with difference $q \boxminus q_0$ and
 //!   retraction $q_0 \boxplus \delta$

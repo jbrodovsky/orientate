@@ -12,6 +12,9 @@ minor version bump (0.x) may contain breaking changes.
 
 - Brand pass: a logo, a README banner (light and dark) with badges, and a user guide restyled in
   the crate's accent colour, in a look shared with its companion crates.
+- The README and the user guide say which version they describe (`main`, ahead of the latest
+  release) instead of claiming a published version, and gain an Install section. The crate-root
+  status paragraph no longer says "pre-release". `just serve` previews the user guide (#59).
 
 ### Added
 
