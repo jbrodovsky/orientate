@@ -20,10 +20,31 @@ $SO(3)$, and returns a position with velocity and acceleration feedforward for
 a controller to track. The core is `no_std`, never allocates and never panics.
 
 !!! warning "Status: v0.3.0"
-    On crates.io. Trajectory generation in $N$ dimensions is in place (straight-line and
-    orientation segments with per-axis limits, cubic and quintic via points, a sampler, and
-    waypoint sequencing, verified on a 2-link arm sim), and so is vehicle path following (LOS,
-    ILOS, pure pursuit, vector field and loiter, verified on a unicycle sim); homing is next.
+    v0.3.0 is the latest tagged release; [crates.io](https://crates.io/crates/orientate) shows
+    the published version. This guide describes `main`, which is ahead of it: see `[Unreleased]`
+    in the [changelog](https://github.com/jbrodovsky/orientate/blob/main/CHANGELOG.md).
+    Trajectory generation in $N$ dimensions is in place (straight-line and orientation segments
+    with per-axis limits, cubic and quintic via points, a sampler, and waypoint sequencing,
+    verified on a 2-link arm sim), and so is vehicle path following (LOS, ILOS, pure pursuit,
+    vector field and loiter, verified on a unicycle sim); homing is next.
+
+## Install
+
+The latest release, with `nalgebra` for the vectors in its API:
+
+```bash
+cargo add orientate nalgebra
+```
+
+`main`, as this guide describes it, until its changes are released:
+
+```bash
+cargo add orientate --git https://github.com/jbrodovsky/orientate
+```
+
+For a `no_std` target, add `--no-default-features`. The API reference for each release is on
+[docs.rs](https://docs.rs/orientate); for `main`, run `cargo doc -p orientate --open` in a
+checkout.
 
 ## An example law
 

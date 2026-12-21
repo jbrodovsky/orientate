@@ -20,12 +20,33 @@
 Guidance in Rust, written the way the math is written: waypoints, trajectories and guidance laws
 that don't care what the state is.
 
-> **Status:** v0.3.0, on crates.io. The core builds for desktop and bare-metal targets and
-> generates trajectories in $N$ dimensions: straight-line and orientation (slerp) segments with
-> per-axis limits, cubic and quintic via points, the sampler that plays them back, and waypoint
-> sequencing, verified on a 2-link arm sim. Vehicles follow lines and orbits by LOS, ILOS, pure
-> pursuit or vector field, and loiter for a time or a number of turns, verified on a unicycle sim
-> with wind and current. Homing is next. See the [roadmap](#roadmap).
+> **Status:** v0.3.0 is the latest tagged release; the crates.io badge above shows the published
+> version. This README describes `main`, which is ahead of it: see `[Unreleased]` in the
+> [changelog](CHANGELOG.md) for what changed, some of it breaking. The core builds for desktop
+> and bare-metal targets and generates trajectories in $N$ dimensions: straight-line and
+> orientation (slerp) segments with per-axis limits, cubic and quintic via points, the sampler
+> that plays them back, and waypoint sequencing, verified on a 2-link arm sim. Vehicles follow
+> lines and orbits by LOS, ILOS, pure pursuit or vector field, and loiter for a time or a number
+> of turns, verified on a unicycle sim with wind and current. Homing is next. See the
+> [roadmap](#roadmap).
+
+## Install
+
+The latest release, from crates.io, with `nalgebra` for the vectors in its API:
+
+```bash
+cargo add orientate nalgebra
+```
+
+`main`, as this README describes it, until its changes are released:
+
+```bash
+cargo add orientate --git https://github.com/jbrodovsky/orientate
+```
+
+For a `no_std` target, turn the default features off (`cargo add orientate --no-default-features`);
+see [Feature flags](#feature-flags). The API reference for each release is on
+[docs.rs](https://docs.rs/orientate); for `main`, run `cargo doc -p orientate --open` in a checkout.
 
 ## Thesis
 
@@ -192,7 +213,8 @@ docs/                user guide (MkDocs); docs/design.md records design decision
 mkdocs.yml           docs site config
 ```
 
-Preview the docs with `uvx --with-requirements docs/requirements.txt mkdocs serve`.
+Preview the docs with `just serve`, which runs
+`uvx --with-requirements docs/requirements.txt mkdocs serve --strict`.
 
 ## Contributing
 
