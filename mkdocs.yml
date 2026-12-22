@@ -95,6 +95,10 @@ nav:
       - Pure pursuit: guidance/pure-pursuit.md
       - Vector field: guidance/vector-field.md
       - Loiter: guidance/loiter.md
+      - Dubins paths: guidance/dubins.md
+      - Formation guidance: guidance/formation.md
+      - Proportional navigation: guidance/pronav.md
+      - Terminal-angle guidance: guidance/terminal-angle.md
   - Examples:
       - examples/index.md
       - Example harness: examples/harness.md

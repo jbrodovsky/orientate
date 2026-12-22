@@ -2,12 +2,15 @@
 //!
 //! Run it with `cargo run -p orientate-examples --example homing_intercept`.
 
+use std::error::Error;
+
 use nalgebra::Vector2;
 use orientate::vehicle::pronav::{
     AccelerationSetpoint, AugmentationBase, AugmentedProportionalNavigation, Engagement, TerminalAngleGuidance,
     TrueProportionalNavigation,
 };
 use orientate::{Guidance, GuidanceError};
+use orientate_examples::harness::{Options, require};
 use orientate_examples::homing::{ConstantAccelerationTarget, HomingVehicle, StationaryTarget, TargetModel};
 use orientate_examples::metrics::MissDistanceMetrics;
 
@@ -40,7 +43,8 @@ where
     Ok(metrics)
 }
 
-fn main() -> Result<(), GuidanceError> {
+fn main() -> Result<(), Box<dyn Error>> {
+    let _options = Options::from_env()?;
     let time_step = 0.005;
     let max_accel = 250.0;
     let maneuvering = ConstantAccelerationTarget::new(
@@ -116,5 +120,13 @@ fn main() -> Result<(), GuidanceError> {
         impact_angle_error_deg,
         dive.control_effort()
     );
+    require(
+        apn_true.miss_distance().is_some_and(|miss| miss < 0.5) && apn_true.control_effort() < tpn.control_effort(),
+        "APN(True) intercepts with lower control effort than TPN",
+    )?;
+    require(
+        dive.miss_distance().is_some_and(|miss| miss < 1.0) && impact_angle_error_deg < 2.0,
+        "terminal-angle guidance hits the target at the desired dive angle",
+    )?;
     Ok(())
 }

@@ -21,6 +21,8 @@ pub trait Guidance {
 | `Sequencer` | a configuration `C` | `Progress<C>`: which waypoint, and what to do about it |
 | path-following laws | `PathState`: the vehicle relative to its path | `CourseSetpoint`: a course and its rate |
 | `CourseRateLimiter` | a `CourseSetpoint` | a `CourseSetpoint` |
+| formation laws | `FormationState`: follower and leader states | `Setpoint<Vector2>` (`LeaderFollower`) or `CourseSetpoint` (`CourseLeaderFollower`) |
+| homing laws | `Engagement`: pursuer, target, target acceleration | `AccelerationSetpoint`: commanded acceleration in $\mathbb{R}^N$ |
 
 There is no `dyn Guidance`. Write code that takes any law as a generic function, and the compiler
 builds one version for each.
@@ -46,7 +48,6 @@ integral belongs to the old one.
 | `NonFinite` | a NaN or infinity in an input, or a result that overflowed |
 | `InvalidParameter` | a value outside its range, such as a negative radius |
 | `CapacityExceeded` | a fixed-size mission or trajectory is full |
-| `NotImplemented` | a [placeholder](../guidance/index.md#planned) for a law that is still to be written |
 
 ## Combining laws
 

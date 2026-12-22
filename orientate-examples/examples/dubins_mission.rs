@@ -2,16 +2,20 @@
 //!
 //! Run it with `cargo run -p orientate-examples --example dubins_mission`.
 
+use std::error::Error;
+
 use core::f64::consts::PI;
 use nalgebra::Vector2;
+use orientate::Guidance;
 use orientate::vehicle::dubins::{DubinsPath, Pose2};
 use orientate::vehicle::formation::{CourseLeaderFollower, FormationOffset, FormationState, LeaderState};
 use orientate::vehicle::path::{LineOfSight, PathState};
 use orientate::vehicle::wrap_angle;
-use orientate::{Guidance, GuidanceError};
+use orientate_examples::harness::{Options, require};
 use orientate_examples::vehicle::{HeadingAutopilot, Unicycle};
 
-fn main() -> Result<(), GuidanceError> {
+fn main() -> Result<(), Box<dyn Error>> {
+    let _options = Options::from_env()?;
     let time_step = 0.01;
     let speed = 5.0;
     let max_turn_rate = 0.25;
@@ -69,5 +73,7 @@ fn main() -> Result<(), GuidanceError> {
             break;
         }
     }
+    let final_dist = (leader.position() - goal.position).norm();
+    require(final_dist < 1.5, "leader reaches the Dubins goal position")?;
     Ok(())
 }

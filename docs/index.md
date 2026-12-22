@@ -84,4 +84,4 @@ inverse kinematics, dynamics and collision checking stay out of scope. State est
 | v0.1.0 | Generic core: contracts, design decisions, sim plant, property tests |
 | v0.2.0 | N-axis trajectory generation and sampling, waypoint sequencing; first publish |
 | v0.3.0 | Vehicle path following: LOS / ILOS, pure pursuit, vector field |
-| v0.4.0 | [Homing](guidance/index.md#planned) (proportional navigation) and advanced vehicle guidance |
+| v0.4.0 | [Homing](guidance/pronav.md) ([proportional navigation](guidance/pronav.md), [terminal angle](guidance/terminal-angle.md)) and advanced vehicle guidance ([Dubins paths](guidance/dubins.md), [formation](guidance/formation.md)) |
