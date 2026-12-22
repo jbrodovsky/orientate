@@ -24,7 +24,9 @@
 //! # Ok::<(), GuidanceError>(())
 //! ```
 
-use nalgebra::RealField;
+use estimate::manifold::{Manifold, Tangent};
+use nalgebra::allocator::Allocator;
+use nalgebra::{DefaultAllocator, Owned, RealField};
 use orientate::time_scaling::Trapezoidal;
 use orientate::{
     Configuration, Guidance, GuidanceError, LinearSegment, Mission, Progress, Sampler, Sequencer, Setpoint,
@@ -32,10 +34,7 @@ use orientate::{
 };
 
 /// A leg being flown: its waypoint's index and the playback of its segment.
-type Leg<C> = (
-    usize,
-    Sampler<LinearSegment<C, Trapezoidal<<C as Configuration>::Scalar>>>,
-);
+type Leg<C> = (usize, Sampler<LinearSegment<C, Trapezoidal<<C as Manifold>::Scalar>>>);
 
 /// A mission flown as one limited, rest-to-rest segment per leg.
 ///
@@ -49,27 +48,43 @@ type Leg<C> = (
 /// The same law on orientations:
 ///
 /// ```
-/// use nalgebra::{UnitQuaternion, Vector3};
+/// use estimate::manifold::so3::{Right, So3};
+/// use nalgebra::Vector3;
 /// use orientate::{Guidance, GuidanceError, Mission, SwitchingRule, Waypoint};
 /// use orientate_examples::legs::LegFollower;
 ///
-/// let yawed = UnitQuaternion::from_euler_angles(0.0, 0.0, 1.0);
-/// let mission = Mission::<UnitQuaternion<f64>, 4>::from_waypoints(&[Waypoint::new(yawed, 0.01)?])?;
+/// let yawed: So3<f64, Right> = So3::from_axis_radians(&Vector3::z_axis(), 1.0);
+/// let mission = Mission::<So3<f64, Right>, 4>::from_waypoints(&[Waypoint::new(yawed, 0.01)?])?;
 /// let limits = (Vector3::repeat(0.5), Vector3::repeat(1.0));
 /// let mut law = LegFollower::new(mission, SwitchingRule::AcceptanceRadius, limits.0, limits.1)?;
-/// let setpoint = law.update(&UnitQuaternion::identity(), 0.01)?;
+/// let setpoint = law.update(&So3::identity(), 0.01)?;
 /// assert_eq!(setpoint.velocity, Vector3::zeros());
 /// # Ok::<(), GuidanceError>(())
 /// ```
-#[derive(Debug, Clone, Copy)]
-pub struct LegFollower<C: Configuration, const CAP: usize> {
+#[derive(Debug, Clone)]
+pub struct LegFollower<C: Configuration, const CAP: usize>
+where
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+{
     sequencer: Sequencer<C, CAP>,
-    max_velocity: C::Tangent,
-    max_acceleration: C::Tangent,
+    max_velocity: Tangent<C>,
+    max_acceleration: Tangent<C>,
     leg: Option<Leg<C>>,
 }
 
-impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> LegFollower<C, CAP> {
+impl<C: Configuration, const CAP: usize> Copy for LegFollower<C, CAP>
+where
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+    Owned<C::Scalar, C::Dim>: Copy,
+{
+}
+
+impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> LegFollower<C, CAP>
+where
+    DefaultAllocator: Allocator<C::Dim>,
+{
     /// Creates the law, before its first update.
     ///
     /// # Arguments
@@ -101,8 +116,8 @@ impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> LegFol
     pub fn new(
         mission: Mission<C, CAP>,
         switching_rule: SwitchingRule,
-        max_velocity: C::Tangent,
-        max_acceleration: C::Tangent,
+        max_velocity: Tangent<C>,
+        max_acceleration: Tangent<C>,
     ) -> Result<Self, GuidanceError> {
         Ok(Self {
             sequencer: Sequencer::new(mission, switching_rule)?,
@@ -157,7 +172,11 @@ impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> LegFol
     }
 }
 
-impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Guidance for LegFollower<C, CAP> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Guidance for LegFollower<C, CAP>
+where
+    DefaultAllocator: Allocator<C::Dim>,
+    Owned<T, C::Dim>: Copy,
+{
     type Scalar = T;
     type State = C;
     type Setpoint = Setpoint<C>;

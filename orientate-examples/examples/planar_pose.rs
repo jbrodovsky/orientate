@@ -11,7 +11,7 @@
 
 use std::error::Error;
 
-use nalgebra::{Vector2, Vector3};
+use nalgebra::{U3, Vector2, Vector3};
 use orientate::{Configuration, Guidance, GuidanceError, Mission, Setpoint, SwitchingRule, Waypoint};
 use orientate_examples::figure::{Color, Corner, Figure, save_panels};
 use orientate_examples::harness::{Options, require};
@@ -38,7 +38,7 @@ type Samples<C> = Vec<(f64, Setpoint<C>)>;
 /// Flies the mission with a holonomic robot, in any configuration space with three axes.
 fn run<C>(poses: &[C]) -> Result<Samples<C>, GuidanceError>
 where
-    C: Configuration<Scalar = f64, Tangent = Vector3<f64>>,
+    C: Configuration<Scalar = f64, Dim = U3>,
 {
     let mut mission = Mission::<C, 8>::new();
     for pose in poses {
@@ -58,9 +58,9 @@ where
         let setpoint = law.update(&pose, TIME_STEP)?;
         // A PD tracker with feedforward: the error is a difference in the space itself.
         let command =
-            setpoint.acceleration + setpoint.position.difference(&pose) * 25.0 + (setpoint.velocity - velocity) * 10.0;
+            setpoint.acceleration + setpoint.position.boxminus(&pose) * 25.0 + (setpoint.velocity - velocity) * 10.0;
         velocity += command * TIME_STEP;
-        pose = pose.retract(&(velocity * TIME_STEP));
+        pose = pose.boxplus(&(velocity * TIME_STEP));
         samples.push((f64::from(step) * TIME_STEP, setpoint));
     }
     Ok(samples)
@@ -68,7 +68,7 @@ where
 // --8<-- [end:run]
 
 /// The angle turned through by time, in degrees, starting from zero.
-fn heading_travel<C: Configuration<Scalar = f64, Tangent = Vector3<f64>>>(samples: &Samples<C>) -> Vec<(f64, f64)> {
+fn heading_travel<C: Configuration<Scalar = f64, Dim = U3>>(samples: &Samples<C>) -> Vec<(f64, f64)> {
     let mut turned = 0.0_f64;
     samples
         .iter()

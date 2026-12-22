@@ -25,7 +25,9 @@
 //! # Ok::<(), GuidanceError>(())
 //! ```
 
-use nalgebra::{SVector, UnitQuaternion, Vector2, Vector3};
+use estimate::manifold::Manifold;
+use estimate::manifold::so3::{Right, So3};
+use nalgebra::{SVector, Vector2, Vector3};
 use orientate::vehicle::path::{CourseSetpoint, Path, PathState};
 use orientate::{Guidance, GuidanceError, Setpoint};
 
@@ -277,11 +279,12 @@ where
 /// # Examples
 ///
 /// ```
-/// use nalgebra::{UnitQuaternion, Vector3};
+/// use estimate::manifold::so3::{Right, So3};
+/// use nalgebra::Vector3;
 /// use orientate::Setpoint;
 /// use orientate_examples::harness::AttitudeSample;
 ///
-/// let level = UnitQuaternion::identity();
+/// let level: So3<f64, Right> = So3::identity();
 /// let sample = AttitudeSample {
 ///     time: 0.0,
 ///     setpoint: Setpoint::hold(level),
@@ -295,9 +298,9 @@ pub struct AttitudeSample {
     /// The time $t$, in seconds.
     pub time: f64,
     /// The setpoint the law returned.
-    pub setpoint: Setpoint<UnitQuaternion<f64>>,
+    pub setpoint: Setpoint<So3<f64, Right>>,
     /// The body's orientation $q$.
-    pub orientation: UnitQuaternion<f64>,
+    pub orientation: So3<f64, Right>,
     /// The body's angular velocity $\omega$, in the body frame.
     pub angular_velocity: Vector3<f64>,
 }
@@ -312,22 +315,21 @@ impl AttitudeSample {
     /// # Examples
     ///
     /// ```
-    /// use nalgebra::{UnitQuaternion, Vector3};
+    /// use estimate::manifold::so3::{Right, So3};
+    /// use nalgebra::Vector3;
     /// use orientate::Setpoint;
     /// use orientate_examples::harness::AttitudeSample;
     ///
     /// let sample = AttitudeSample {
     ///     time: 0.0,
-    ///     setpoint: Setpoint::hold(UnitQuaternion::from_euler_angles(0.0, 0.0, 0.5)),
-    ///     orientation: UnitQuaternion::identity(),
+    ///     setpoint: Setpoint::hold(So3::from_axis_radians(&Vector3::z_axis(), 0.5)),
+    ///     orientation: So3::identity(),
     ///     angular_velocity: Vector3::zeros(),
     /// };
     /// assert!((sample.error_angle() - 0.5).abs() < 1e-12);
     /// ```
     pub fn error_angle(&self) -> f64 {
-        (self.orientation.inverse() * self.setpoint.position)
-            .scaled_axis()
-            .norm()
+        self.setpoint.position.boxminus(&self.orientation).norm()
     }
 }
 
@@ -337,7 +339,7 @@ impl AttitudeSample {
 /// reference rates into the body frame and commands
 ///
 /// ```math
-/// u = q_e \, \dot{\omega}_d + k_p \operatorname{Log}(q_e) + k_d \left( q_e \, \omega_d - \omega \right)
+/// u = q_e \, \dot{\omega}_d + k_p (q_d \boxminus q) + k_d \left( q_e \, \omega_d - \omega \right)
 /// ```
 ///
 /// # Arguments
@@ -353,22 +355,24 @@ impl AttitudeSample {
 /// # Examples
 ///
 /// ```
-/// use nalgebra::{UnitQuaternion, Vector3};
+/// use estimate::manifold::so3::{Right, So3};
+/// use nalgebra::Vector3;
 /// use orientate::Setpoint;
 /// use orientate_examples::harness::attitude_command;
 ///
-/// let level = UnitQuaternion::identity();
+/// let level: So3<f64, Right> = So3::identity();
 /// let command = attitude_command(&Setpoint::hold(level), &level, &Vector3::new(0.1, 0.0, 0.0));
 /// assert_eq!(command, Vector3::new(-1.0, 0.0, 0.0));
 /// ```
 pub fn attitude_command(
-    setpoint: &Setpoint<UnitQuaternion<f64>>,
-    orientation: &UnitQuaternion<f64>,
+    setpoint: &Setpoint<So3<f64, Right>>,
+    orientation: &So3<f64, Right>,
     angular_velocity: &Vector3<f64>,
 ) -> Vector3<f64> {
-    let error = orientation.inverse() * setpoint.position;
-    let rate_error = error * setpoint.velocity - angular_velocity;
-    error * setpoint.acceleration + error.scaled_axis() * POSITION_GAIN + rate_error * VELOCITY_GAIN
+    let error_rotation = orientation.unit_quaternion().inverse() * setpoint.position.unit_quaternion();
+    let angle_error = setpoint.position.boxminus(orientation);
+    let rate_error = error_rotation * setpoint.velocity - angular_velocity;
+    error_rotation * setpoint.acceleration + angle_error * POSITION_GAIN + rate_error * VELOCITY_GAIN
 }
 
 /// Plays an open-loop law to an attitude PD tracker on a rotational double integrator.
@@ -392,13 +396,14 @@ pub fn attitude_command(
 /// # Examples
 ///
 /// ```
-/// use nalgebra::UnitQuaternion;
+/// use estimate::manifold::so3::{Right, So3};
+/// use nalgebra::Vector3;
 /// use orientate::{GuidanceError, LinearSegment, Sampler};
 /// use orientate_examples::harness::track_attitude;
 /// use orientate_examples::plant::AttitudeDoubleIntegrator;
 ///
-/// let level = UnitQuaternion::identity();
-/// let yawed = UnitQuaternion::from_euler_angles(0.0, 0.0, 1.0);
+/// let level: So3<f64, Right> = So3::identity();
+/// let yawed: So3<f64, Right> = So3::from_axis_radians(&Vector3::z_axis(), 1.0);
 /// let mut law = Sampler::new(LinearSegment::minimum_jerk(level, yawed, 1.0)?);
 /// let mut plant = AttitudeDoubleIntegrator::new(level)?;
 /// let samples = track_attitude(&mut law, &mut plant, 0.001, 2000)?;
@@ -412,7 +417,7 @@ pub fn track_attitude<G>(
     steps: u32,
 ) -> Result<Vec<AttitudeSample>, GuidanceError>
 where
-    G: Guidance<Scalar = f64, State = (), Setpoint = Setpoint<UnitQuaternion<f64>>>,
+    G: Guidance<Scalar = f64, State = (), Setpoint = Setpoint<So3<f64, Right>>>,
 {
     let mut samples = Vec::new();
     for step in 0..steps {

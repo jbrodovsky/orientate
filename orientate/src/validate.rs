@@ -3,7 +3,8 @@
 //! Each returns [`GuidanceError::NonFinite`] for a NaN or $\pm\infty$ and
 //! [`GuidanceError::InvalidParameter`] for a finite value outside its range.
 
-use nalgebra::{ComplexField, RealField, SVector};
+use nalgebra::allocator::Allocator;
+use nalgebra::{ComplexField, DefaultAllocator, RealField, SVector};
 
 use crate::GuidanceError;
 use crate::configuration::Configuration;
@@ -19,7 +20,11 @@ pub(crate) fn finite_vector<T: RealField + Copy, const N: usize>(vector: &SVecto
 
 /// Checks a configuration: [`GuidanceError::NonFinite`] if any component is not finite, and
 /// [`GuidanceError::InvalidParameter`] if it fails [`Configuration::is_valid`].
-pub(crate) fn valid_configuration<C: Configuration>(configuration: &C) -> Result<(), GuidanceError> {
+pub(crate) fn valid_configuration<C: Configuration>(configuration: &C) -> Result<(), GuidanceError>
+where
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+{
     if !configuration.is_finite() {
         Err(GuidanceError::NonFinite)
     } else if configuration.is_valid() {

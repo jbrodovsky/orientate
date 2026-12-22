@@ -11,17 +11,22 @@ use crate::GuidanceError;
 ///
 /// `len <= CAP`. Entries at `len..CAP` hold the filler value, or stale entries after
 /// [`FixedVec::clear`], and are never exposed: equality and `Debug` see only the filled entries.
-#[derive(Clone, Copy)]
-pub(crate) struct FixedVec<E: Copy, const CAP: usize> {
+#[derive(Clone)]
+pub(crate) struct FixedVec<E, const CAP: usize> {
     entries: [E; CAP],
     len: usize,
 }
 
-impl<E: Copy, const CAP: usize> FixedVec<E, CAP> {
+impl<E: Copy, const CAP: usize> Copy for FixedVec<E, CAP> {}
+
+impl<E, const CAP: usize> FixedVec<E, CAP> {
     /// An empty store whose unused slots hold `filler`.
-    pub(crate) const fn new(filler: E) -> Self {
+    pub(crate) fn new(filler: E) -> Self
+    where
+        E: Clone,
+    {
         Self {
-            entries: [filler; CAP],
+            entries: core::array::from_fn(|_| filler.clone()),
             len: 0,
         }
     }
@@ -53,15 +58,15 @@ impl<E: Copy, const CAP: usize> FixedVec<E, CAP> {
     }
 }
 
-impl<E: Copy + PartialEq, const CAP: usize> PartialEq for FixedVec<E, CAP> {
+impl<E: PartialEq, const CAP: usize> PartialEq for FixedVec<E, CAP> {
     fn eq(&self, other: &Self) -> bool {
         self.as_slice() == other.as_slice()
     }
 }
 
-impl<E: Copy + Eq, const CAP: usize> Eq for FixedVec<E, CAP> {}
+impl<E: Eq, const CAP: usize> Eq for FixedVec<E, CAP> {}
 
-impl<E: Copy + core::fmt::Debug, const CAP: usize> core::fmt::Debug for FixedVec<E, CAP> {
+impl<E: core::fmt::Debug, const CAP: usize> core::fmt::Debug for FixedVec<E, CAP> {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         formatter.debug_list().entries(self.as_slice()).finish()
     }

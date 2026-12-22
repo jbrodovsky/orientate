@@ -231,6 +231,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "estimate"
+version = "0.4.0"
+source = "git+https://github.com/jbrodovsky/estimate?rev=97f909a#97f909a06001039c8a43e938043e29f8f5598ce7"
+dependencies = [
+ "nalgebra",
+ "rand_core",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -476,6 +485,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 name = "orientate"
 version = "0.3.0"
 dependencies = [
+ "estimate",
  "nalgebra",
  "proptest",
  "serde",
@@ -486,6 +496,7 @@ dependencies = [
 name = "orientate-examples"
 version = "0.3.0"
 dependencies = [
+ "estimate",
  "nalgebra",
  "num-traits",
  "orientate",

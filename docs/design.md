@@ -251,10 +251,9 @@ the three crates are meant to feel like one stack.
     limit) and `CourseLeaderFollower` (returning `CourseSetpoint<T>` for constant-speed
     vehicles). Decided by James, 2026-12-21.
 
-31. **Shared manifold crate timing (#53).** Moving `Configuration` into a shared embedded
-    manifold crate with `estimate` is deferred to v0.5.0 so v0.4.0 ships homing, Dubins, and
-    formation without blocking on cross-repo API reconciliation. Decided by James, 2026-12-21.
-
+31. **Shared manifold crate timing (#53).** *Superseded by decision 33.* Moving `Configuration` into a shared embedded
+    manifold crate with `estimate` was deferred to v0.5.0 while `estimate` still carried `Dyn` and
+    `std`/`alloc` features. Decided by James, 2026-12-21.
 32. **The user guide and its examples (follows `estimate`, #24).** Every implemented law —
     configuration-space, path-following, Dubins, formation, and homing — has a page with its
     theory, a short example and a plot; longer examples get a page each.
@@ -271,23 +270,49 @@ the three crates are meant to feel like one stack.
     - **An autopilot is part of the comparison.** `PurePursuit` returns the vehicle's current ground
       course with a turn rate, so a loop that holds a *heading* can't fly it in wind. The patrol
       example shows this, and a test pins it. Decided by James, 2026-12-21.
+33. **`Configuration` builds directly on `estimate::manifold` (#53).** Once `estimate` v0.4.0
+    removed `Dyn` and became unconditionally `#![no_std]` with zero Cargo features (`estimate`
+    #102/#104), the blocker to sharing its manifold layer disappeared. Rather than creating a
+    third crate, `orientate` now depends directly on `estimate` and defines
+    `Configuration: estimate::manifold::Manifold + Copy + PartialEq + Debug`:
+    - `difference` and `retract` are removed in favor of `Manifold::boxminus` and
+      `Manifold::boxplus`, and the sealed `Tangent` / `TangentOperations` machinery is replaced
+      by `estimate::manifold::Tangent<C>` (`OVector<C::Scalar, C::Dim>`).
+    - `Configuration` keeps `orientate`'s safety and fixed-capacity storage hooks: `is_finite`,
+      `origin`, `is_valid`, and `interpolate`.
+    - Implementations cover `OVector<T, D>` (every `SVector<T, N>`), `estimate::manifold::so2::So2<T>`,
+      and `estimate::manifold::so3::So3<T, P>` for both `Right` (body-frame) and `Left`
+      (world-frame) perturbations, replacing `orientate`'s standalone `UnitQuaternion` $SO(3)$
+      implementation. `ViaPoints` stays on `SVector` until `estimate::manifold` carries tangent-space
+      transport Jacobians.
+    - Generic structs over `C: Configuration` carry `where DefaultAllocator: Allocator<C::Dim>`
+      (inherited from `Manifold`), and types storing `Tangent<C>` implement `Copy` conditionally on
+      `Owned<C::Scalar, C::Dim>: Copy` (automatically satisfied for every static `Const<N>`).
+    - Because `estimate` does not yet provide a `serde` feature for `So2`/`So3`, `orientate`'s
+      `serde` feature applies to any `C: Configuration + Serialize/Deserialize` (`SVector` and user
+      types), leaving `So2`/`So3` wire serialization to `estimate`.
+    - `estimate` becomes a public dependency of `orientate`, so `estimate` must reach 1.0 before
+      `orientate` can. Decided by James, 2026-12-21.
 
 ## Public dependencies (#28)
 
-Policy: `nalgebra` (and the `simba` `RealField` trait it brings) is an accepted public dependency;
-orientate stays 0.x until nalgebra reaches 1.0, or until a specific nalgebra 0.x is pinned and
-declared the 1.0 base (James's call, #29). Every other pre-1.0 crate stays private or behind an
-opt-in feature. Keep this table current.
+Policy: `nalgebra` (and the `simba` `RealField` trait it brings) and `estimate` (for
+`Manifold`, `Tangent`, `So2` and `So3`) are accepted public dependencies; orientate stays 0.x
+until every public dependency reaches 1.0, or until a specific 0.x base is pinned and declared
+1.0 (James's call, #29). Every other pre-1.0 crate stays private or behind an opt-in feature.
+Keep this table current.
 
 | Crate | Version | Public? | Note |
 |---|---|---|---|
-| `nalgebra` | 0.35 | Yes | Accepted. `SVector` and `RealField` in signatures |
+| `nalgebra` | 0.35 | Yes | Accepted. `SVector`/`OVector`, `DimName`, `DefaultAllocator` and `RealField` in signatures |
 | `simba` | 0.10 (via nalgebra) | Yes, through `RealField` | Accepted with nalgebra |
+| `estimate` | 0.4 | Yes | Accepted (decision 33). `Manifold`, `Tangent`, `So2` and `So3` in signatures; unconditionally `no_std`, no features |
+| `rand_core` | 0.10 (via estimate) | No | Transitive only; unused in `orientate` |
 | `num-traits`, `libm` | 0.2 (via nalgebra) | No | Transitive only |
 | `heapless` | not used | No | Replaced by in-house storage (decision 12) |
 | `serde` | 1.x | Behind `serde` feature | Stable, fine. Validated types deserialize through their constructors (#23) |
 | `proptest` | 1.x | Dev only | Not part of the API |
-| `estimate`, `regulate` | not used | No | Shared types are duplicated as plain data (#31) |
+| `regulate` | not used | No | Shared types are duplicated as plain data (#31) |
 
 ## Open
 

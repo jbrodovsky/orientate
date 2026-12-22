@@ -8,7 +8,10 @@ use common::{
     positive_vector,
 };
 use core::f64::consts::{FRAC_PI_2, PI, TAU};
-use nalgebra::{Quaternion, SVector, UnitQuaternion, Vector2};
+use estimate::manifold::Manifold;
+use estimate::manifold::so2::So2;
+use estimate::manifold::so3::{Left, Perturbation, Right, So3};
+use nalgebra::{Quaternion, SVector, UnitQuaternion, Vector1, Vector2};
 use orientate::time_scaling::{MinimumJerk, TimeScaling, Trapezoidal};
 use orientate::vehicle::dubins::{DubinsPath, DubinsWord, Pose2};
 use orientate::vehicle::formation::{
@@ -31,31 +34,37 @@ use proptest::prelude::*;
 
 /// Orientations from every direction in $\mathbb{R}^4$ away from the origin, normalized, so both
 /// signs of each rotation occur.
-fn any_orientation() -> impl Strategy<Value = UnitQuaternion<f64>> {
+fn any_orientation<P: Perturbation>() -> impl Strategy<Value = So3<f64, P>> {
     proptest::array::uniform4(-1.0..1.0_f64)
         .prop_filter("away from the origin", |coords| {
             coords.iter().map(|coord| coord * coord).sum::<f64>() > 1e-6
         })
-        .prop_map(|[w, i, j, k]| UnitQuaternion::from_quaternion(Quaternion::new(w, i, j, k)))
+        .prop_map(|[w, i, j, k]| {
+            So3::from_unit_quaternion(UnitQuaternion::from_quaternion(Quaternion::new(w, i, j, k)))
+        })
 }
 
 /// Quaternions as they might arrive from outside: unit ones, ones off unit length (zero,
 /// subnormal, huge), and ones with non-finite coordinates, wrapped without normalizing.
-fn any_quaternion() -> impl Strategy<Value = UnitQuaternion<f64>> {
+fn any_quaternion<P: Perturbation>() -> impl Strategy<Value = So3<f64, P>> {
     prop_oneof![
-        3 => any_orientation(),
+        3 => any_orientation::<P>(),
         1 => proptest::array::uniform4(any_scalar())
-            .prop_map(|[w, i, j, k]| UnitQuaternion::new_unchecked(Quaternion::new(w, i, j, k))),
-        1 => (any_orientation(), prop_oneof![Just(0.0), Just(5e-324), Just(1.0 + 1e-6), Just(1e300)])
-            .prop_map(|(orientation, scale)| UnitQuaternion::new_unchecked(Quaternion::from_vector(orientation.coords.scale(scale)))),
+            .prop_map(|[w, i, j, k]| So3::from_unit_quaternion(UnitQuaternion::new_unchecked(Quaternion::new(w, i, j, k)))),
+        1 => (any_orientation::<P>(), prop_oneof![Just(0.0), Just(5e-324), Just(1.0 + 1e-6), Just(1e300)])
+            .prop_map(|(orientation, scale)| {
+                So3::from_unit_quaternion(UnitQuaternion::new_unchecked(Quaternion::from_vector(
+                    orientation.unit_quaternion().coords.scale(scale),
+                )))
+            }),
     ]
 }
 
-/// Whether a quaternion is finite and unit length to within the crate's tolerance,
+/// Whether a rotation's quaternion is finite and unit length to within the crate's tolerance,
 /// $\left| \lVert q \rVert - 1 \right| \le \sqrt{\epsilon}$.
-fn is_rotation(orientation: &UnitQuaternion<f64>) -> bool {
-    orientation.coords.iter().all(|coord| coord.is_finite())
-        && (orientation.coords.norm() - 1.0).abs() <= f64::EPSILON.sqrt()
+fn is_rotation<P: Perturbation>(orientation: &So3<f64, P>) -> bool {
+    let coords = &orientation.unit_quaternion().coords;
+    coords.iter().all(|coord| coord.is_finite()) && (coords.norm() - 1.0).abs() <= f64::EPSILON.sqrt()
 }
 
 /// Rotations from the identity to a half turn, including subnormal and zero angles.
@@ -440,31 +449,63 @@ proptest! {
 
     /// A slerp segment between any two orientations starts at $q_0$ and ends at $\pm q_f$ bit for
     /// bit, and every sample is finite and on the shortest arc: $s \theta$ from the start and
-    /// $(1 - s) \theta$ from the goal.
+    /// $(1 - s) \theta$ from the goal, for both right and left perturbations.
     #[test]
     fn slerp_segments_end_exactly_and_stay_on_the_shortest_arc(
-        start in any_orientation(),
-        goal in any_orientation(),
+        start in any_orientation::<Right>(),
+        goal in any_orientation::<Right>(),
         duration in positive_scalar(),
         time in any_scalar(),
         fraction in 0.0..1.0_f64,
     ) {
-        let segment = LinearSegment::minimum_jerk(start, goal, duration).unwrap();
-        let angle = start.angle_to(&goal);
-        prop_assert!((segment.displacement().norm() - angle).abs() < 1e-12);
-        prop_assert_eq!(segment.sample(0.0).unwrap(), Setpoint::hold(start));
-        let end = segment.sample(duration).unwrap().position;
-        prop_assert!(end.coords == goal.coords || end.coords == -goal.coords);
+        let angle = start.unit_quaternion().angle_to(goal.unit_quaternion());
+        let right = LinearSegment::minimum_jerk(start, goal, duration).unwrap();
+        let left_start = So3::<f64, Left>::from_unit_quaternion(*start.unit_quaternion());
+        let left_goal = So3::<f64, Left>::from_unit_quaternion(*goal.unit_quaternion());
+        let left = LinearSegment::minimum_jerk(left_start, left_goal, duration).unwrap();
+
+        prop_assert!((right.displacement().norm() - angle).abs() < 1e-12);
+        prop_assert!((left.displacement().norm() - angle).abs() < 1e-12);
+        prop_assert_eq!(right.sample(0.0).unwrap(), Setpoint::hold(start));
+        prop_assert_eq!(left.sample(0.0).unwrap(), Setpoint::hold(left_start));
+        let end = right.sample(duration).unwrap().position.unit_quaternion().coords;
+        prop_assert!(end == goal.unit_quaternion().coords || end == -goal.unit_quaternion().coords);
+        let left_end = left.sample(duration).unwrap().position.unit_quaternion().coords;
+        prop_assert!(left_end == goal.unit_quaternion().coords || left_end == -goal.unit_quaternion().coords);
+
         for time in [time, duration * fraction] {
-            match segment.sample(time) {
+            match right.sample(time) {
                 Ok(setpoint) => {
                     prop_assert!(setpoint.is_finite());
-                    let path_parameter = segment.scaling().sample(time).unwrap().value;
-                    prop_assert!((setpoint.position.angle_to(&start) - path_parameter * angle).abs() < 1e-9);
-                    prop_assert!((setpoint.position.angle_to(&goal) - (1.0 - path_parameter) * angle).abs() < 1e-9);
+                    let path_parameter = right.scaling().sample(time).unwrap().value;
+                    prop_assert!((setpoint.position.unit_quaternion().angle_to(start.unit_quaternion()) - path_parameter * angle).abs() < 1e-9);
+                    prop_assert!((setpoint.position.unit_quaternion().angle_to(goal.unit_quaternion()) - (1.0 - path_parameter) * angle).abs() < 1e-9);
+                    let left_setpoint = left.sample(time).unwrap();
+                    prop_assert!(setpoint.position.unit_quaternion().angle_to(left_setpoint.position.unit_quaternion()) < 1e-12);
                 }
                 Err(error) => prop_assert!(error == GuidanceError::NonFinite && !time.is_finite()),
             }
+        }
+    }
+
+    /// A planar rotation segment on `So2` ends exactly at both ends, stays on the shortest arc,
+    /// and respects angular velocity and acceleration limits.
+    #[test]
+    fn so2_segments_stay_on_the_shortest_arc(
+        start_angle in -PI..=PI,
+        goal_angle in -PI..=PI,
+        max_rate in 0.01..10.0_f64,
+        max_accel in 0.01..10.0_f64,
+        fraction in 0.0..1.0_f64,
+    ) {
+        let (start, goal) = (So2::from_radians(start_angle), So2::from_radians(goal_angle));
+        if let Ok(segment) = LinearSegment::trapezoidal(start, goal, Vector1::new(max_rate), Vector1::new(max_accel)) {
+            prop_assert_eq!(segment.sample(0.0).unwrap(), Setpoint::hold(start));
+            prop_assert_eq!(segment.sample(segment.duration()).unwrap(), Setpoint::hold(goal));
+            let sample = segment.sample(segment.duration() * fraction).unwrap();
+            prop_assert!(sample.is_finite());
+            prop_assert!(sample.velocity.x.abs() <= max_rate * (1.0 + LIMIT_TOLERANCE));
+            prop_assert!(sample.acceleration.x.abs() <= max_accel * (1.0 + LIMIT_TOLERANCE));
         }
     }
 
@@ -519,12 +560,12 @@ proptest! {
     /// `InvalidParameter` for one off unit length.
     #[test]
     fn orientation_waypoints_check_every_quaternion(
-        orientation in any_quaternion(),
-        query in any_quaternion(),
+        orientation in any_quaternion::<Right>(),
+        query in any_quaternion::<Right>(),
         radius in prop_oneof![3 => positive_scalar(), 1 => Just(5e-324), 1 => Just(f64::MAX)],
     ) {
         let built = Waypoint::new(orientation, radius);
-        let expected_build = if !orientation.coords.iter().all(|coord| coord.is_finite()) {
+        let expected_build = if !orientation.unit_quaternion().coords.iter().all(|coord| coord.is_finite()) {
             Err(GuidanceError::NonFinite)
         } else if is_rotation(&orientation) {
             Ok(())
@@ -532,23 +573,27 @@ proptest! {
             Err(GuidanceError::InvalidParameter)
         };
         prop_assert_eq!(built.map(|_| ()), expected_build);
-        let waypoint = Waypoint::new(UnitQuaternion::identity(), radius).unwrap();
+        let waypoint = Waypoint::new(So3::<f64, Right>::identity(), radius).unwrap();
         match waypoint.is_reached(&query) {
             Ok(reached) => {
                 prop_assert!(is_rotation(&query));
                 // Away from the boundary, where the two ways of measuring the angle may differ in
                 // the last bits, the answer matches the angle.
-                let angle = query.angle();
+                let angle = query.unit_quaternion().angle();
                 if angle < radius * (1.0 - 1e-9) {
                     prop_assert!(reached);
                 } else if angle > radius * (1.0 + 1e-9) {
                     prop_assert!(!reached);
                 }
             }
-            Err(GuidanceError::NonFinite) => prop_assert!(!query.coords.iter().all(|coord| coord.is_finite())),
+            Err(GuidanceError::NonFinite) => {
+                prop_assert!(!query.unit_quaternion().coords.iter().all(|coord| coord.is_finite()));
+            }
             Err(error) => {
                 prop_assert_eq!(error, GuidanceError::InvalidParameter);
-                prop_assert!(query.coords.iter().all(|coord| coord.is_finite()) && !is_rotation(&query));
+                prop_assert!(
+                    query.unit_quaternion().coords.iter().all(|coord| coord.is_finite()) && !is_rotation(&query)
+                );
             }
         }
     }
@@ -558,14 +603,14 @@ proptest! {
     /// it can't.
     #[test]
     fn orientation_segments_are_finite_and_within_limits_or_rejected(
-        start in any_quaternion(),
+        start in any_quaternion::<Right>(),
         rotation in any_rotation_vector(),
         max_velocity in prop_oneof![3 => positive_vector::<3>(), 1 => any_vector::<3>()],
         max_acceleration in prop_oneof![3 => positive_vector::<3>(), 1 => any_vector::<3>()],
         time in any_scalar(),
         fraction in 0.0..1.0_f64,
     ) {
-        let goal = start * UnitQuaternion::from_scaled_axis(rotation);
+        let goal = start.boxplus(&rotation);
         let results = [
             LinearSegment::trapezoidal(start, goal, max_velocity, max_acceleration).map(|segment| {
                 let samples = [time, segment.duration() * fraction].map(|time| segment.sample(time));
@@ -610,14 +655,14 @@ proptest! {
     /// on every rejected update, and complete once driven onto each waypoint.
     #[test]
     fn orientation_sequencer_keeps_the_guidance_contract(
-        mission in proptest::collection::vec((any_orientation(), 1.0e-6..1.0_f64), 1..5),
+        mission in proptest::collection::vec((any_orientation::<Right>(), 1.0e-6..1.0_f64), 1..5),
         leg_plane in any::<bool>(),
-        steps in proptest::collection::vec((any_quaternion(), any_scalar()), 0..16),
+        steps in proptest::collection::vec((any_quaternion::<Right>(), any_scalar()), 0..16),
     ) {
         let waypoints: Vec<_> =
             mission.iter().map(|(orientation, radius)| Waypoint::new(*orientation, *radius).unwrap()).collect();
         let rule = if leg_plane { SwitchingRule::AcceptanceRadiusOrLegPlane } else { SwitchingRule::AcceptanceRadius };
-        let mut sequencer = Sequencer::new(Mission::<UnitQuaternion<f64>, 8>::from_waypoints(&waypoints).unwrap(), rule).unwrap();
+        let mut sequencer = Sequencer::new(Mission::<So3<f64, Right>, 8>::from_waypoints(&waypoints).unwrap(), rule).unwrap();
         let mut furthest = 0;
         for (orientation, time_step) in steps {
             let (result, contract_held) =
