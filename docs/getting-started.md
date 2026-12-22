@@ -2,7 +2,7 @@
 
 Add `orientate` and `nalgebra` to `Cargo.toml` (for the latest published release on
 [crates.io](https://crates.io/crates/orientate), run `cargo add orientate nalgebra`, or depend on
-the `v0.4.0` tag / `main` from GitHub):
+`main` from GitHub):
 
 ```toml
 [dependencies]

@@ -20,9 +20,8 @@ tangent space: vectors $q \in \mathbb{R}^N$, whatever their axes mean, and orien
 $SO(3)$, and returns a position with velocity and acceleration feedforward for
 a controller to track. The core is `no_std`, never allocates and never panics.
 
-!!! warning "Status: v0.4.0"
-    v0.4.0 is the latest tagged release; [crates.io](https://crates.io/crates/orientate) shows
-    the published version (see the
+!!! warning "Status: v0.4.1"
+    v0.4.1 is on [crates.io](https://crates.io/crates/orientate) (see the
     [changelog](https://github.com/jbrodovsky/orientate/blob/main/CHANGELOG.md) for what
     changed). Trajectory generation in $N$ dimensions and on $SO(2)$/$SO(3)$ is in place
     (straight-line and orientation segments with per-axis limits, cubic and quintic via points,

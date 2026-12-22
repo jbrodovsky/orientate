@@ -3,7 +3,7 @@ members = ["orientate", "orientate-examples", "orientate-examples/firmware", "xt
 resolver = "3"
 
 [workspace.package]
-version = "0.4.0"
+version = "0.4.1"
 authors = ["James Brodovsky"]
 edition = "2024"
 license = "MIT OR Apache-2.0"
@@ -24,8 +24,8 @@ rust-version = "1.100"
 # directly rather than through `orientate::nalgebra` (see AGENTS.md).
 nalgebra = { version = "0.35", default-features = false, features = ["libm"] }
 # Public manifold and Lie group layer (docs/design.md, decision 33, "Public dependencies").
-# Pinned to v0.4.0 on `main` (unconditionally `no_std`, no `Dyn`) until 0.4.0 is on crates.io.
-estimate = { git = "https://github.com/jbrodovsky/estimate", rev = "97f909a" }
+# From crates.io, never git: crates.io refuses to publish a crate with a git dependency.
+estimate = "0.4"
 # Serialization behind orientate's opt-in `serde` feature (docs/design.md, decision 20). No std.
 serde = { version = "1", default-features = false, features = ["derive"] }
 # Property tests (dev-dependency only).
