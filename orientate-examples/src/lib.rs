@@ -17,7 +17,6 @@
 //! - [`pose`]: a planar pose, a configuration space of the crate's own
 //! - [`harness`]: closed-loop runs and command-line options shared by every example
 //! - [`figure`]: the SVG figures of the user guide, written with `--figure`
-//! - [`metrics`]: tracking-error, limit-violation, cross-track and time-to-waypoint metrics
 //! - [`homing`]: target motion models and a point-mass interceptor with optional autopilot lag
 //! - [`metrics`]: tracking-error, limit-violation, cross-track, time-to-waypoint and miss-distance
 //!   metrics
@@ -56,9 +55,9 @@ pub mod arm;
 pub mod figure;
 #[cfg(feature = "std")]
 pub mod harness;
+pub mod homing;
 pub mod legs;
 #[cfg(feature = "std")]
-pub mod homing;
 pub mod metrics;
 pub mod patrol;
 pub mod plant;
