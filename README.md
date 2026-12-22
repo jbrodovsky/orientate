@@ -20,8 +20,7 @@
 Guidance in Rust, written the way the math is written: waypoints, trajectories and guidance laws
 that don't care what the state is.
 
-> **Status:** v0.4.0 is the latest tagged release; the crates.io badge above shows the published
-> version. The core builds for desktop and bare-metal targets and generates trajectories in $N$
+> **Status:** v0.4.1 is on [crates.io](https://crates.io/crates/orientate). The core builds for desktop and bare-metal targets and generates trajectories in $N$
 > dimensions and on $SO(2)$/$SO(3)$: straight-line and orientation segments with per-axis limits,
 > cubic and quintic via points, the sampler that plays them back, and waypoint sequencing,
 > verified on a 2-link arm sim. Vehicles follow lines and orbits by LOS, ILOS, pure pursuit or

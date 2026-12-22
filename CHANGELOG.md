@@ -8,6 +8,16 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-22
+
+The first 0.4 release on crates.io. 0.4.0 was tagged but could not be published, because it depended
+on `estimate` through git. The API is the same as 0.4.0's.
+
+### Changed
+
+- `estimate` 0.4 comes from crates.io instead of a pinned git commit.
+- Releases are published to crates.io by a GitHub Actions workflow (#72).
+
 ## [0.4.0] - 2026-12-21
 
 Homing and advanced vehicle guidance, configuration-space unification on
@@ -206,7 +216,8 @@ Published to crates.io and tagged on GitHub.
 - Community files: CONTRIBUTING, CITATION, CODE_OF_CONDUCT, SECURITY, and issue and pull
   request templates.
 
-[Unreleased]: https://github.com/jbrodovsky/orientate/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/jbrodovsky/orientate/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/jbrodovsky/orientate/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/jbrodovsky/orientate/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/jbrodovsky/orientate/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jbrodovsky/orientate/compare/v0.1.0...v0.2.0

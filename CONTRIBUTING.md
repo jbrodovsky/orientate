@@ -147,6 +147,22 @@ what its equation says, following the README's
   change.
 - Fill in the checklist in the pull request template.
 
+## Releasing
+
+The [`Publish`](.github/workflows/publish.yml) workflow uploads `orientate` to crates.io. Nothing is
+published from a desktop.
+
+1. In a pull request, set the new version in `Cargo.toml` and `CITATION.cff`, run `cargo check` so
+   that `Cargo.lock` follows, and move the `## [Unreleased]` entries in `CHANGELOG.md` under
+   `## [x.y.z] - date`. Every dependency has to be on crates.io: a git dependency on `estimate` can't be published, so release `estimate` first.
+2. Merge it, and wait for CI on `main`. To check the package first, run the `Publish` workflow by
+   hand from the Actions tab; that never uploads.
+3. Create a GitHub release with the new tag `vx.y.z` on `main`, or push the tag.
+4. The workflow runs CI and a dry run, and checks that the tag, the manifest and the changelog agree.
+   Then it waits: approve the `release` environment in the workflow run, and it publishes.
+
+A version on crates.io can be yanked but never replaced, so fix a bad release with a new one.
+
 ## Code of conduct
 
 Everyone taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
