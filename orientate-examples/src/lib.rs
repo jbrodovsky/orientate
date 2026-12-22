@@ -11,6 +11,8 @@
 //! - [`vehicle`]: a kinematic unicycle, a heading autopilot, and steady or gusting wind and
 //!   current
 //! - [`metrics`]: tracking-error, limit-violation, cross-track and time-to-waypoint metrics
+//! - [`flight`]: the closed loop the path-following examples share
+//! - [`figure`]: the SVG figures of the user guide
 //!
 //! The vehicle plant is generic on purpose: callers adapt it to their own vehicle rather than
 //! pick a named model. Target motion arrives with the milestone that needs it.
@@ -40,6 +42,8 @@
 //! ```
 
 pub mod arm;
+pub mod figure;
+pub mod flight;
 pub mod metrics;
 pub mod plant;
 pub mod vehicle;

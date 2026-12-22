@@ -151,7 +151,7 @@ pub trait Guidance {
 
 ```
 orientate/           core: Guidance, Setpoint, Waypoint, Trajectory, GuidanceError; vehicle laws (no_std, no heap)
-orientate-examples/  worked examples and their simulated data: plants, a 2-link arm, a unicycle, metrics (unpublished)
+orientate-examples/  worked examples, simulated plants, plots and an example firmware (unpublished)
 xtask/               repository tooling (`cargo xtask doc-lint`)
 docs/                user guide (MkDocs); docs/design.md records design decisions
 ```

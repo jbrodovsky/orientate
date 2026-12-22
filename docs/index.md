@@ -5,7 +5,8 @@
 ![orientate: Guidance in Rust. Written the way the math is written.](assets/brand/banner-light.svg#only-light)
 ![orientate: Guidance in Rust. Written the way the math is written.](assets/brand/banner-dark.svg#only-dark)
 
-[Read the design](design.md){ .md-button .md-button--primary }
+[Get started](getting-started.md){ .md-button .md-button--primary }
+[Guidance laws](laws/index.md){ .md-button }
 [API reference](https://docs.rs/orientate){ .md-button }
 [crates.io](https://crates.io/crates/orientate){ .md-button }
 

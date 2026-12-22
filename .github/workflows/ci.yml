@@ -153,3 +153,13 @@ jobs:
       # fails to link here.
       - run: cargo build -p orientate --no-default-features --target thumbv7em-none-eabihf
       - run: cargo build -p orientate --no-default-features --features serde --target thumbv7em-none-eabihf
+      # The example firmware: lint and build it, then fly its mission under QEMU. mps2-an386 is a
+      # Cortex-M4 with an FPU; semihosting carries the report and the exit status back.
+      - run: cargo clippy -p orientate-firmware --target thumbv7em-none-eabihf
+      - run: cargo build --profile firmware -p orientate-firmware --target thumbv7em-none-eabihf
+      - name: Install QEMU
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-arm
+      - run: >-
+          timeout 120 qemu-system-arm -machine mps2-an386 -nographic
+          -semihosting-config enable=on,target=native
+          -kernel target/thumbv7em-none-eabihf/firmware/orientate-firmware

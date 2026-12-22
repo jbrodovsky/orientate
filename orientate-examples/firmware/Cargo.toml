@@ -1,0 +1,29 @@
+[package]
+name = "orientate-firmware"
+description = "A waypoint mission flown in f32 on a Cortex-M4F, reported over semihosting."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "orientate-firmware"
+test = false
+bench = false
+
+[dependencies]
+orientate = { path = "../../orientate", default-features = false }
+nalgebra = { workspace = true }
+
+# The bare-metal runtime, for `thumbv7em-none-eabihf` only.
+[target.'cfg(target_os = "none")'.dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+panic-semihosting = { version = "0.6", features = ["exit"] }
+
+[lints]
+workspace = true

@@ -12,11 +12,12 @@
 //! Run it with `cargo run -p orientate-examples --example two_link_arm`.
 
 use nalgebra::Vector2;
-use orientate::{Guidance, GuidanceError, LinearSegment, Reference, Sampler, Setpoint};
+use orientate::{Guidance, LinearSegment, Reference, Sampler, Setpoint};
 use orientate_examples::arm::TwoLinkArm;
+use orientate_examples::figure::{self, Color, Figure};
 use orientate_examples::metrics::{AxisLimits, LimitMetrics, TrackingMetrics};
 
-fn main() -> Result<(), GuidanceError> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let time_step = 0.001;
     let (position_gain, velocity_gain) = (25.0, 10.0);
 
@@ -40,6 +41,8 @@ fn main() -> Result<(), GuidanceError> {
     let end_point = arm.forward_kinematics(&target)?;
     let chord = end_point - start_point;
     let mut largest_stray: f64 = 0.0;
+    let mut joint_history = Vec::new();
+    let mut end_effector_history = Vec::new();
 
     let mut joint_tracking = TrackingMetrics::new();
     let mut end_effector_tracking = TrackingMetrics::new();
@@ -79,6 +82,8 @@ fn main() -> Result<(), GuidanceError> {
             offset.norm()
         };
         largest_stray = largest_stray.max(stray);
+        joint_history.push((f64::from(step) * time_step, *arm.joint_angles()));
+        end_effector_history.push((end_effector.x, end_effector.y));
 
         if step.is_multiple_of(250) {
             let joints = arm.joint_angles();
@@ -117,5 +122,38 @@ fn main() -> Result<(), GuidanceError> {
         println!("{label:<34}{} of {} samples", limits.violations(), limits.samples());
     }
     println!("End effector strays up to {largest_stray:.3} m from the straight chord");
+    if figure::requested() {
+        save_figures(&joint_history, &end_effector_history, &[start_point, end_point])?;
+    }
+    Ok(())
+}
+
+/// Draws the joint angles over time and the end effector's path beside the straight chord.
+fn save_figures(
+    joints: &[(f64, Vector2<f64>)],
+    end_effector: &[(f64, f64)],
+    chord: &[Vector2<f64>],
+) -> std::io::Result<()> {
+    Figure::new("time (s)", "joint angle (rad)")
+        .line(
+            "shoulder",
+            Color::Blue,
+            joints.iter().map(|(time, angles)| (*time, angles.x)),
+        )
+        .line(
+            "elbow",
+            Color::Orange,
+            joints.iter().map(|(time, angles)| (*time, angles.y)),
+        )
+        .save("arm_joints")?;
+    Figure::new("x (m)", "y (m)")
+        .plan_view()
+        .line(
+            "straight chord",
+            Color::Grey,
+            chord.iter().map(|point| (point.x, point.y)),
+        )
+        .line("end effector", Color::Blue, end_effector.iter().copied())
+        .save("arm_end_effector")?;
     Ok(())
 }

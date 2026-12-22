@@ -58,6 +58,8 @@ markdown_extensions:
   - pymdownx.snippets:
       base_path: ["."]
       check_paths: true
+      # Snippets cut from inside a function start indented; show them flush left.
+      dedent_subsections: true
   - pymdownx.tabbed:
       alternate_style: true
   # Equations: $...$ inline, $$...$$ display, rendered by KaTeX.
@@ -72,7 +74,31 @@ extra_javascript:
 extra_css:
   - https://unpkg.com/katex@0/dist/katex.min.css
   - stylesheets/brand.css
+  - stylesheets/layout.css
 
 nav:
   - Home: index.md
+  - Getting started: getting-started.md
+  - Concepts:
+      - Guidance interface: concepts/interface.md
+      - Configurations: concepts/configurations.md
+      - Paths and vehicle state: concepts/paths.md
+  - Guidance laws:
+      - laws/index.md
+      - Time scaling: laws/time-scaling.md
+      - Straight-line segments: laws/segments.md
+      - Via points: laws/via-points.md
+      - Waypoint sequencing: laws/mission.md
+      - Line of sight: laws/line-of-sight.md
+      - Integral line of sight: laws/integral-line-of-sight.md
+      - Pure pursuit: laws/pure-pursuit.md
+      - Vector field: laws/vector-field.md
+      - Loiter: laws/loiter.md
+      - Course-rate limiter: laws/course-rate-limiter.md
+  - Examples:
+      - examples/index.md
+      - Survey flight: examples/survey-flight.md
+      - Robot arm: examples/arm.md
+      - Attitude slew: examples/attitude.md
+      - Firmware: examples/firmware.md
   - Design decisions: design.md

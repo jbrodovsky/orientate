@@ -12,7 +12,7 @@ default:
     @just --list
 
 # Every CI job, in order.
-ci: fmt clippy test examples coverage rustdoc doc-lint user-guide bare-metal
+ci: fmt clippy test examples coverage rustdoc doc-lint user-guide bare-metal qemu
 
 # rustfmt: check formatting.
 fmt:
@@ -72,10 +72,16 @@ user-guide:
 #
 # Serve the user guide at http://localhost:8000 with live reload.
 serve address="localhost:8000":
-    uvx --with-requirements docs/requirements.txt mkdocs serve --strict --dev-addr {{address}}
+    uvx --with-requirements docs/requirements.txt mkdocs serve --strict --livereload --watch orientate-examples --dev-addr {{address}}
 
 # bare metal (thumbv7em-none-eabihf): any std use in the core, or in serde through it, fails
 # to link.
 bare-metal:
     cargo build -p orientate --no-default-features --target thumbv7em-none-eabihf
     cargo build -p orientate --no-default-features --features serde --target thumbv7em-none-eabihf
+    cargo clippy -p orientate-firmware --target thumbv7em-none-eabihf
+    cargo build --profile firmware -p orientate-firmware --target thumbv7em-none-eabihf
+
+# The example firmware under QEMU (Cortex-M4F). Needs `qemu-system-arm`.
+qemu: bare-metal
+    timeout 120 qemu-system-arm -machine mps2-an386 -nographic -semihosting-config enable=on,target=native -kernel target/thumbv7em-none-eabihf/firmware/orientate-firmware

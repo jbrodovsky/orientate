@@ -10,6 +10,11 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Documentation
 
+- The user guide has a new structure: getting started, concepts, a page per guidance law with a
+  short theory introduction, a runnable example and plots, and longer worked examples.
+- `orientate-examples` gains an example per law, a survey flight, an attitude slew, SVG figures
+  drawn with `plotters`, and a Cortex-M4F firmware build (`orientate-examples/firmware`) that CI
+  runs under QEMU.
 - Brand pass: a logo, a README banner (light and dark) with badges, and a user guide restyled in
   the crate's accent colour, in a look shared with its companion crates.
 - The README and the user guide say which version they describe (`main`, ahead of the latest
