@@ -61,8 +61,8 @@ angles of an arm or any other set of axes. So the core is generic over the state
 scalar (`f32` or `f64`), and the `Guidance` trait puts no constraint on what a law reads. One
 `no_std`, allocation-free, panic-free API runs from a desktop simulation to a microcontroller.
 
-Domain-specific laws (vehicle path following now, homing next) live in their own module, built
-on the generic core rather than shaping it.
+Domain-specific laws (vehicle path following, Dubins paths, formation and homing) live in their own
+module, built on the generic core rather than shaping it.
 
 **Positioning:** the online half of guidance, done properly for embedded targets. Global planning
 is well served by crates such as [`pathfinding`](https://crates.io/crates/pathfinding); what runs
@@ -182,8 +182,8 @@ Run one with `cargo run -p orientate-examples --example patrol`. Add `-- --figur
 
 Without `std`, float math comes from `libm`, always on. There is deliberately no `alloc` feature.
 With `serde`, validated types are checked as they are read, exactly as their constructors check
-them, an orientation is normalized, and a `Trajectory` reads into its fixed capacity without
-allocating.
+them, a quaternion that is not unit length is refused, and a `Trajectory` reads into its fixed
+capacity without allocating.
 
 **Dependencies:** [`nalgebra`](https://nalgebra.org) is the one runtime dependency and is part of
 the public API. orientate stays 0.x until nalgebra reaches 1.0 (docs/design.md, "Public

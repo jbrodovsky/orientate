@@ -34,6 +34,7 @@ $\psi$ is where the nose points. Wind and current make them differ. Every law he
 |---|---|
 | `Line::new(start, end)` | an infinite line through two points, with a direction |
 | `Orbit::new(center, radius, turn)` | a circle, turning `Turn::Positive` or `Turn::Negative` |
+| `DubinsPath::shortest(start, goal, radius)` | a shortest curvature-bounded curve between two poses ([Dubins paths](dubins.md)) |
 | `PathState::new(&vehicle, &path)` | the vehicle projected onto the path: what the laws read |
 | `CourseSetpoint` | what they return: a course and a course rate, for feedforward |
 | `CourseRateLimiter::new(max_rate)` | a filter that limits how fast the command turns |

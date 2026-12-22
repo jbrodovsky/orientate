@@ -44,6 +44,11 @@ combination never finishes.
 
 [**Firmware**](firmware.md): the patrol's guidance on a Cortex-M4F, in `f32`, without an operating system.
 
+Two standalone command-line demos also live in `orientate-examples`: `dubins_mission` (a leader
+flying a [Dubins path](../guidance/dubins.md) with a wingman in [formation](../guidance/formation.md))
+and `homing_intercept` (comparing [proportional navigation](../guidance/pronav.md) and
+[terminal-angle guidance](../guidance/terminal-angle.md)).
+
 Start with the [harness page](harness.md) if you want to write one.
 
 ## Notation

@@ -17,8 +17,8 @@ Figures go to `docs/examples/figures/`. `just figures` redraws them all. The sim
 |---|---|
 | `harness` | the closed loops `track`, `track_attitude` and `follow`, the command line, and `require` |
 | `figure` | line plots and plan views, written as SVG |
-| `metrics` | tracking error, limit violations, cross-track error, time to waypoint |
-| `plant`, `arm`, `vehicle` | things to move: double integrators, a two-link arm, a unicycle with wind |
+| `metrics` | tracking error, limit violations, cross-track error, time to waypoint, miss distance |
+| `plant`, `arm`, `vehicle`, `homing` | things to move: double integrators, a two-link arm, a unicycle with wind, homing targets and interceptor |
 | `legs`, `patrol`, `pose` | guidance built from orientate's parts, used by the longer examples |
 
 Without the default `std` feature the crate is `no_std` and leaves out the first three. The

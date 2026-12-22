@@ -10,10 +10,12 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Documentation
 
-- The user guide has a page for each guidance law, with its theory, a runnable example and a plot;
-  pages on concepts and getting started; and longer examples: a two-link arm, a vehicle patrol, an
-  attitude slew, a configuration space of your own, and firmware. Every snippet and figure comes
-  from code that CI runs (docs/design.md, decision 28).
+- The user guide has a page for each guidance law (configuration-space, path-following, Dubins
+  paths, formation, proportional navigation and terminal-angle guidance), with its theory, a
+  runnable example and a plot; pages on concepts and getting started; and longer examples: a
+  two-link arm, a vehicle patrol, an attitude slew, a configuration space of your own, and
+  firmware. Every snippet and figure comes from code that CI runs (#24, docs/design.md, decision
+  32).
 - `orientate-examples` gains those examples, a figure writer, shared closed-loop runners, and a
   `no_std` build. `orientate-examples/firmware` flies the patrol on an emulated Cortex-M4F, and CI
   compares it with the host.

@@ -55,4 +55,4 @@ counting starts at 5.3 s
 The vehicle starts at the center and spirals out under a [vector field](vector-field.md). Counting starts when it crosses the
 dashed red circle, and the loiter completes at two turns.
 
-**In depth:** [vehicle patrol](../examples/patrol.md).
+**Next:** [Dubins paths](dubins.md). **In depth:** [vehicle patrol](../examples/patrol.md).

@@ -22,18 +22,24 @@ $$
 s_k = g(x_k, \Delta t_k).
 $$
 
-## Two kinds of law
+## Three kinds of law
 
 **Trajectory laws** say where to be *at each moment*. They play back a motion that was shaped in
 advance to respect speed and acceleration limits. Use them when the system can keep to a schedule
 and stop: robot arms, gantries, a satellite turning to a target.
 
-**Path-following laws** say which way to *steer from here*. They have no schedule. They read the
-distance from the path and return a course. Use them when something else sets the speed and
-stopping is not an option, as for aircraft, boats and ground vehicles in wind or current.
+**Path-following and formation laws** say which way to *steer from here*. They have no schedule.
+They read the distance from a path (a line, orbit, or [Dubins curve](../guidance/dubins.md)) or a
+moving [leader](../guidance/formation.md), and return a course or velocity reference. Use them when
+something else sets the speed or when following another vehicle in wind or current.
+
+**Homing laws** steer onto a *moving or stationary target*. They read the relative geometry of
+pursuer and target ([proportional navigation](../guidance/pronav.md) or
+[terminal-angle guidance](../guidance/terminal-angle.md)) and command a lateral acceleration in two,
+three, or $N$ dimensions.
 
 The difference shows under disturbance. If a gust holds a vehicle back, a trajectory keeps running
-ahead and the vehicle has to chase it. A path law carries on from wherever the vehicle is.
+ahead and the vehicle has to chase it. A path or homing law carries on from wherever the vehicle is.
 
 ## Where orientate stops
 
