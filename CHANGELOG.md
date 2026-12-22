@@ -18,6 +18,28 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Added
 
+- `vehicle::pronav`: `PureProportionalNavigation`, `TrueProportionalNavigation` (#17),
+  `AugmentedProportionalNavigation` with `AugmentationBase::{True, Pure}` (#18), and
+  `TerminalAngleGuidance` using energy-optimal impact-angle control guidance (Ryoo, Cho and
+  Tahk, 2005) (#27), generic over $N \ge 2$ with acceleration saturation and zero-command
+  handling for zero range and non-closing targets.
+- `vehicle::dubins`: `Pose2`, `DubinsWord` (frame-neutral `Turn` naming with ENU/NED mapping),
+  `DubinsSegment` and `DubinsPath` (`shortest`, `with_word`, `sample`), implementing `Path` for
+  direct use with all path-following laws (#25).
+- `vehicle::formation`: `FormationOffset`, `LeaderState`, `FormationState`,
+  `FormationReference`, `LeaderFollower` (position, velocity and centripetal acceleration
+  feedforward with optional speed limit) and `CourseLeaderFollower` (lookahead LOS with
+  turn-rate feedforward) (#26).
+- `serde` support (`deny_unknown_fields`) for `Engagement`, `AccelerationSetpoint`,
+  `AugmentationBase`, `Pose2`, `DubinsWord`, `FormationOffset`, `LeaderState` and
+  `FormationState`.
+- `orientate-examples`: `homing` module (`TargetModel`, `StationaryTarget`,
+  `ConstantVelocityTarget`, `ConstantAccelerationTarget`, `WeavingTarget`, `HomingVehicle`
+  with optional autopilot lag) and `metrics::MissDistanceMetrics` (#19), plus closed-loop
+  tests (`homing`, `formation`, Dubins in `unicycle`) and runnable examples
+  (`homing_intercept`, `dubins_mission`).
+- docs/design.md decisions 28 to 31 (homing laws, Dubins paths, formation guidance, deferring
+  #53 to v0.5.0).
 - `vehicle::wrap_angle` is public. `orientate-examples` wrapped headings with its own copy, which
   used a plain `%` rather than the library's round-to-nearest-turn reduction, so the closed-loop
   checks were not run against the function the guidance laws use. Its copy is gone.
@@ -55,6 +77,7 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Removed
 
+- **Breaking:** `GuidanceError::NotImplemented` (all homing placeholders are now implemented).
 - `SlerpSegment` and `OrientationSetpoint` (see Changed).
 
 ## [0.3.0] - 2026-12-14

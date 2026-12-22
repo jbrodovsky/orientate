@@ -26,8 +26,10 @@ that don't care what the state is.
 > and bare-metal targets and generates trajectories in $N$ dimensions: straight-line and
 > orientation (slerp) segments with per-axis limits, cubic and quintic via points, the sampler
 > that plays them back, and waypoint sequencing, verified on a 2-link arm sim. Vehicles follow
-> lines and orbits by LOS, ILOS, pure pursuit or vector field, and loiter for a time or a number
-> of turns, verified on a unicycle sim with wind and current. Homing is next. See the
+> lines and orbits by LOS, ILOS, pure pursuit or vector field, loiter for a time or a number
+> of turns, follow shortest Dubins paths, and track a leader in formation, verified on a unicycle
+> sim with wind and current. Homing laws (pure, true and augmented PN, plus energy-optimal
+> terminal-angle guidance) are verified in 2D and 3D against maneuvering targets. See the
 > [roadmap](#roadmap).
 
 ## Install

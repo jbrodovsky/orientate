@@ -25,8 +25,9 @@ a controller to track. The core is `no_std`, never allocates and never panics.
     in the [changelog](https://github.com/jbrodovsky/orientate/blob/main/CHANGELOG.md).
     Trajectory generation in $N$ dimensions is in place (straight-line and orientation segments
     with per-axis limits, cubic and quintic via points, a sampler, and waypoint sequencing,
-    verified on a 2-link arm sim), and so is vehicle path following (LOS, ILOS, pure pursuit,
-    vector field and loiter, verified on a unicycle sim); homing is next.
+    verified on a 2-link arm sim), vehicle path following (LOS, ILOS, pure pursuit, vector
+    field, loiter, Dubins paths and leader-follower formation on a unicycle sim), and homing
+    (pure, true and augmented PN, plus terminal-angle guidance).
 
 ## Install
 

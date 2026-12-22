@@ -68,11 +68,6 @@ pub enum GuidanceError {
         /// The number of entries the storage holds.
         capacity: usize,
     },
-    /// The guidance law is a placeholder whose algorithm is not written yet.
-    ///
-    /// Returned by the v0.4 homing placeholders in [`vehicle::pronav`](crate::vehicle::pronav)
-    /// until they are implemented. Remove this variant once no placeholder is left.
-    NotImplemented,
 }
 
 impl core::fmt::Display for GuidanceError {
@@ -81,7 +76,6 @@ impl core::fmt::Display for GuidanceError {
             Self::NonFinite => write!(f, "non-finite value encountered"),
             Self::InvalidParameter => write!(f, "parameter is outside its valid range"),
             Self::CapacityExceeded { capacity } => write!(f, "capacity of {capacity} exceeded"),
-            Self::NotImplemented => write!(f, "guidance law is not implemented yet"),
         }
     }
 }
@@ -93,11 +87,10 @@ mod tests {
     use super::GuidanceError;
     use core::error::Error;
 
-    const ALL: [GuidanceError; 4] = [
+    const ALL: [GuidanceError; 3] = [
         GuidanceError::NonFinite,
         GuidanceError::InvalidParameter,
         GuidanceError::CapacityExceeded { capacity: 32 },
-        GuidanceError::NotImplemented,
     ];
 
     #[test]
@@ -110,10 +103,6 @@ mod tests {
         assert_eq!(
             GuidanceError::CapacityExceeded { capacity: 32 }.to_string(),
             "capacity of 32 exceeded"
-        );
-        assert_eq!(
-            GuidanceError::NotImplemented.to_string(),
-            "guidance law is not implemented yet"
         );
     }
 

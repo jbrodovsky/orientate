@@ -10,10 +10,12 @@
 //! - [`arm`]: a planar 2-link arm, a joint-space plant with forward kinematics
 //! - [`vehicle`]: a kinematic unicycle, a heading autopilot, and steady or gusting wind and
 //!   current
-//! - [`metrics`]: tracking-error, limit-violation, cross-track and time-to-waypoint metrics
+//! - [`homing`]: target motion models and a point-mass interceptor with optional autopilot lag
+//! - [`metrics`]: tracking-error, limit-violation, cross-track, time-to-waypoint and miss-distance
+//!   metrics
 //!
 //! The vehicle plant is generic on purpose: callers adapt it to their own vehicle rather than
-//! pick a named model. Target motion arrives with the milestone that needs it.
+//! pick a named model.
 //!
 //! # Examples
 //!
@@ -40,6 +42,7 @@
 //! ```
 
 pub mod arm;
+pub mod homing;
 pub mod metrics;
 pub mod plant;
 pub mod vehicle;
