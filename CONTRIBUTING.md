@@ -16,7 +16,8 @@ open an issue first so we can agree on the shape before you write the code.
 - **Propose a feature or guidance law**, using the feature request form. Equations are welcome.
 - **Improve the docs**: the rustdoc, or the user guide in [`docs/`](docs/).
 - **Add a worked example** to `orientate-examples` from a new domain. Examples that reuse the same
-  building blocks are the best demonstration of the thesis.
+  building blocks are the best demonstration of the thesis. See
+  [Adding an example](#adding-an-example).
 - **Send a pull request** for an open issue.
 
 For security vulnerabilities, follow [SECURITY.md](SECURITY.md) and don't open a public issue.
@@ -33,6 +34,8 @@ For security vulnerabilities, follow [SECURITY.md](SECURITY.md) and don't open a
   it at <http://localhost:8000> with `just serve`.
 - **[cargo-tarpaulin](https://github.com/xd009642/tarpaulin)** measures coverage
   (`just coverage`): `cargo install cargo-tarpaulin`.
+- **qemu-system-arm** runs the patrol firmware (`just qemu`), and binutils' `size` measures it
+  (`just bare-metal`). On Debian and Ubuntu: `sudo apt install qemu-system-arm binutils`.
 
 ## Before you open a pull request
 
@@ -49,11 +52,13 @@ just ci
 | `fmt`        | `rustfmt` formatting (fix with `just fmt-fix`)                         |
 | `clippy`     | clippy across the feature matrix: default and `no_std`           |
 | `test`       | unit tests, property tests and doctests                                |
+| `examples`   | every worked example runs, and the claims it checks hold               |
 | `coverage`   | line coverage of the core with cargo-tarpaulin, at least 90%           |
 | `rustdoc`    | `cargo doc` with every rustdoc lint denied                             |
 | `doc-lint`   | `cargo xtask doc-lint`: every public item follows the doc template     |
 | `user-guide` | strict MkDocs build of the user guide                                  |
-| `bare-metal` | the core builds for `thumbv7em-none-eabihf`, so any `std` use fails    |
+| `bare-metal` | the core and the patrol firmware build for `thumbv7em-none-eabihf`     |
+| `qemu`       | the firmware runs on an emulated Cortex-M4F and matches the host       |
 
 Every warning is an error, both locally and in CI. Run `just` with no arguments to list all
 recipes, so you can run one job at a time.
@@ -72,6 +77,17 @@ cargo-tarpaulin and fails below 90%. Settings live in [`tarpaulin.toml`](tarpaul
   branches.
 - **Exclusions** need a real reason and a comment, in the same spirit as lint relaxations. Don't
   exclude code to reach the number.
+
+## Adding an example
+
+1. Write `orientate-examples/examples/<name>.rs`, following the pattern on the user guide's
+   [harness page](docs/examples/harness.md): a header that says what it shows, printed results, a
+   figure behind `--figure`, and a `require` for every claim the page makes.
+2. Mark the code the page shows with `// --8<-- [start:section]` and `// --8<-- [end:section]`.
+3. Add a page in `docs/`, list it in `mkdocs.yml` and in the coverage table in
+   `docs/examples/index.md`, and copy its numbers from the example's output.
+4. Run `just figures`, look at the figures, and commit them with the code. Unrelated figures should
+   not change.
 
 ## Code rules
 

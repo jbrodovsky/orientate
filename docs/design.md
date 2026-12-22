@@ -216,6 +216,22 @@ the three crates are meant to feel like one stack.
     multiple of it. The trait is meant to move to a shared embedded manifold crate used by both
     orientate and `estimate`, re-exported from `orientate::configuration` so the move is not
     breaking. Breaking for v0.4.0. Decided by James, 2026-12-15.
+28. **The user guide and its examples (follows `estimate`).** Every implemented law has a page with
+    its theory, a short example and a plot; longer examples get a page each. Laws that are still
+    placeholders are listed as planned, without a page.
+    - **Nothing on a page is typed by hand if code can supply it.** Snippets are cut from
+      `orientate-examples` with `pymdownx.snippets`, and figures are drawn by the examples themselves
+      (`--figure`, `plotters`, SVG) and committed. An example returns an error when a claim its page
+      makes is false, so the CI `examples` job checks the pages.
+    - **`orientate-examples` has a default `std` feature** for the figures, the metrics and the
+      runners. Without it the crate is `no_std`, which lets the firmware use the same guidance code
+      as the desktop example. `plotters` and `num-traits` are optional behind `std`; the core's
+      dependencies don't change.
+    - **The firmware runs under QEMU**, not on a board. CI compares its output in `f32` with the same
+      code on the host. That checks the arithmetic and the link, not the timing.
+    - **An autopilot is part of the comparison.** `PurePursuit` returns the vehicle's current ground
+      course with a turn rate, so a loop that holds a *heading* can't fly it in wind. The patrol
+      example shows this, and a test pins it.
 
 ## Public dependencies (#28)
 

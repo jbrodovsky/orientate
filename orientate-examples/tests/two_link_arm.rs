@@ -8,6 +8,7 @@
 use nalgebra::{SVector, Vector2};
 use orientate::{Guidance, GuidanceError, LinearSegment, Reference, Sampler, Setpoint};
 use orientate_examples::arm::TwoLinkArm;
+use orientate_examples::harness::tracking_command;
 use orientate_examples::metrics::{AxisLimits, LimitMetrics, TrackingMetrics};
 
 /// The time step of every run, in seconds.
@@ -46,7 +47,6 @@ fn run<R>(reference: R, arm: &mut TwoLinkArm<f64>, steps: u32) -> Result<Run, Gu
 where
     R: Reference<Scalar = f64, Setpoint = Setpoint<SVector<f64, 2>>>,
 {
-    let (position_gain, velocity_gain) = (25.0, 10.0);
     let mut sampler = Sampler::new(reference);
     let mut run = Run {
         joint_tracking: TrackingMetrics::new(),
@@ -56,9 +56,7 @@ where
     };
     for _ in 0..steps {
         let setpoint = sampler.update(&(), TIME_STEP)?;
-        let acceleration = setpoint.acceleration
-            + (setpoint.position - arm.joint_angles()) * position_gain
-            + (setpoint.velocity - arm.joint_velocities()) * velocity_gain;
+        let acceleration = tracking_command(&setpoint, arm.joint_angles(), arm.joint_velocities());
         run.joint_tracking.record(&setpoint.position, arm.joint_angles())?;
         let reference_end_effector = arm.forward_kinematics(&setpoint.position)?;
         run.end_effector_tracking

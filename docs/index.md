@@ -5,7 +5,8 @@
 ![orientate: Guidance in Rust. Written the way the math is written.](assets/brand/banner-light.svg#only-light)
 ![orientate: Guidance in Rust. Written the way the math is written.](assets/brand/banner-dark.svg#only-dark)
 
-[Read the design](design.md){ .md-button .md-button--primary }
+[Get started](getting-started.md){ .md-button .md-button--primary }
+[Guidance laws](guidance/index.md){ .md-button }
 [API reference](https://docs.rs/orientate){ .md-button }
 [crates.io](https://crates.io/crates/orientate){ .md-button }
 
@@ -28,32 +29,52 @@ a controller to track. The core is `no_std`, never allocates and never panics.
     verified on a 2-link arm sim), and so is vehicle path following (LOS, ILOS, pure pursuit,
     vector field and loiter, verified on a unicycle sim); homing is next.
 
-## Install
+## What it does
 
-The latest release, with `nalgebra` for the vectors in its API:
-
-```bash
-cargo add orientate nalgebra
-```
-
-`main`, as this guide describes it, until its changes are released:
-
-```bash
-cargo add orientate --git https://github.com/jbrodovsky/orientate
-```
-
-For a `no_std` target, add `--no-default-features`. The API reference for each release is on
-[docs.rs](https://docs.rs/orientate); for `main`, run `cargo doc -p orientate --open` in a
-checkout.
-
-## An example law
-
-The minimum-jerk profile between configurations $q_0$ and $q_f$ at rest, over duration $T$ with
-$\tau = t / T$, works the same for any $N$:
+At every step, a guidance law reads where the system is and returns where it should be next:
 
 $$
-q(t) = q_0 + (q_f - q_0)\left( 10\tau^3 - 15\tau^4 + 6\tau^5 \right)
+s_k = g(x_k, \Delta t_k).
 $$
+
+Two operations describe the space the system moves in: the difference $q \boxminus q_0$ between two configurations, and the
+step $q_0 \boxplus \delta$ from one. A minimum-jerk move, for example, is
+
+$$
+q(t) = q_0 \boxplus \left( 10\tau^3 - 15\tau^4 + 6\tau^5 \right) (q_f \boxminus q_0), \qquad \tau = t / T.
+$$
+
+On vectors these are plus and minus. On orientations they give the shortest turn. The law is written once, and works for
+both, and for [a space of your own](examples/planar-pose.md).
+
+```rust
+--8<-- "orientate-examples/examples/segments.rs:segment"
+```
+
+![Position, velocity and speed over its limit for three axes](examples/figures/segments.svg)
+
+## Where to go
+
+| | |
+|---|---|
+| [**Getting started**](getting-started.md) | install it, and run a first program |
+| [**Concepts**](concepts/guidance.md) | what guidance is, configuration spaces, and the interface every law shares |
+| [**Guidance laws**](guidance/index.md) | the theory of each law, with an example and a plot |
+| [**Examples**](examples/index.md) | an arm, a vehicle, a rotating body, and firmware |
+| [**Design decisions**](design.md) | why it is built the way it is |
+
+## Principles
+
+- **Generic over the state.** The core never knows what moves, and the scalar is `f32` or `f64`.
+- **Embedded first.** `no_std`, no heap, and tested on a bare-metal target.
+- **No surprises.** Library code never panics. A NaN returns an error, and a failed update changes nothing.
+- **Verified.** Laws are tested against analytic results, and every figure here comes from code that CI runs.
+
+## Scope
+
+orientate is the online half of guidance. It starts at a waypoint, trajectory or path, and stops at a setpoint. Global planning,
+inverse kinematics, dynamics and collision checking stay out of scope. State estimation is
+[estimate](https://jbrodovsky.github.io/estimate/), and control is [regulate](https://jbrodovsky.github.io/regulate/).
 
 ## Roadmap
 
@@ -62,6 +83,4 @@ $$
 | v0.1.0 | Generic core: contracts, design decisions, sim plant, property tests |
 | v0.2.0 | N-axis trajectory generation and sampling, waypoint sequencing; first publish |
 | v0.3.0 | Vehicle path following: LOS / ILOS, pure pursuit, vector field |
-| v0.4.0 | Homing (proportional navigation) and advanced vehicle guidance |
-
-Global planning, inverse kinematics, dynamics and collision checking stay out of scope.
+| v0.4.0 | [Homing](guidance/index.md#planned) (proportional navigation) and advanced vehicle guidance |
