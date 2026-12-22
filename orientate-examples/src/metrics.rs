@@ -26,6 +26,7 @@
 //! ```
 
 use nalgebra::{ComplexField, RealField, SVector};
+use orientate::vehicle::pronav::Engagement;
 use orientate::{GuidanceError, Progress, Setpoint};
 
 /// Running tracking-error statistics: RMS and maximum of $\lVert q_d - q \rVert$.
@@ -987,10 +988,302 @@ impl<T: RealField + Copy> WaypointTimes<T> {
     }
 }
 
+/// Running homing engagement metrics: miss distance, peak acceleration and control effort.
+///
+/// Tracks closest-approach distance, peak commanded acceleration and cumulative control effort.
+///
+/// Between consecutive samples of the relative position $\mathbf{r}_k = p_{T,k} - p_{P,k}$, the
+/// closest approach is refined along the linear segment
+///
+/// ```math
+/// \mathbf{r}(\alpha) = \mathbf{r}_{k-1} + \alpha (\mathbf{r}_k - \mathbf{r}_{k-1}),
+/// \qquad
+/// \alpha^* = \operatorname{clamp}\!\left(
+///   -\frac{\mathbf{r}_{k-1} \cdot (\mathbf{r}_k - \mathbf{r}_{k-1})}
+///         {\lVert \mathbf{r}_k - \mathbf{r}_{k-1} \rVert^2}, \; 0, \; 1
+/// \right)
+/// ```
+///
+/// so an intercept that passes between two sample times is still measured accurately. Cumulative
+/// control effort integrates $\int \lVert a_c \rVert^2 \quad dt$ by the trapezoidal rule between
+/// consecutive samples.
+///
+/// # Examples
+///
+/// ```
+/// use nalgebra::Vector2;
+/// use orientate::GuidanceError;
+/// use orientate::vehicle::VehicleState;
+/// use orientate::vehicle::pronav::Engagement;
+/// use orientate_examples::metrics::MissDistanceMetrics;
+///
+/// let mut metrics = MissDistanceMetrics::<f64, 2>::new();
+/// let target = VehicleState::new(Vector2::new(0.0, 2.0), Vector2::zeros());
+/// let before = Engagement::new(VehicleState::new(Vector2::new(-5.0, 0.0), Vector2::new(10.0, 0.0)), target, Vector2::zeros());
+/// let after = Engagement::new(VehicleState::new(Vector2::new(5.0, 0.0), Vector2::new(10.0, 0.0)), target, Vector2::zeros());
+/// metrics.record(0.0, &before, &Vector2::zeros())?;
+/// metrics.record(1.0, &after, &Vector2::zeros())?;
+/// assert!((metrics.miss_distance().unwrap() - 2.0).abs() < 1e-12);
+/// assert!((metrics.closest_time().unwrap() - 0.5).abs() < 1e-12);
+/// # Ok::<(), GuidanceError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MissDistanceMetrics<T: RealField + Copy, const N: usize> {
+    previous: Option<(T, SVector<T, N>, SVector<T, N>, T)>,
+    miss_distance: T,
+    closest_time: T,
+    closest_relative_velocity: SVector<T, N>,
+    peak_acceleration: T,
+    control_effort: T,
+    samples: u32,
+}
+
+impl<T: RealField + Copy, const N: usize> Default for MissDistanceMetrics<T, N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T: RealField + Copy, const N: usize> MissDistanceMetrics<T, N> {
+    /// Creates empty engagement metrics.
+    ///
+    /// # Returns
+    ///
+    /// Metrics with no samples recorded.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate_examples::metrics::MissDistanceMetrics;
+    ///
+    /// assert_eq!(MissDistanceMetrics::<f64, 2>::new().miss_distance(), None);
+    /// ```
+    pub fn new() -> Self {
+        Self {
+            previous: None,
+            miss_distance: T::zero(),
+            closest_time: T::zero(),
+            closest_relative_velocity: SVector::zeros(),
+            peak_acceleration: T::zero(),
+            control_effort: T::zero(),
+            samples: 0,
+        }
+    }
+
+    /// Records one step of a homing engagement.
+    ///
+    /// # Arguments
+    ///
+    /// * `time` - The simulation time $t_k$, in seconds.
+    /// * `engagement` - The pursuer and target state at $t_k$.
+    /// * `commanded_acceleration` - The acceleration command $a_{c,k}$ issued at $t_k$.
+    ///
+    /// # Returns
+    ///
+    /// `Ok(())` once the sample is recorded.
+    ///
+    /// # Errors
+    ///
+    /// [`GuidanceError::NonFinite`] if any input or intermediate overflows or contains a NaN or
+    /// $\pm\infty$, and [`GuidanceError::InvalidParameter`] if `time` goes backward relative to
+    /// the previous sample. On `Err` the metrics are unchanged.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector2;
+    /// use orientate::GuidanceError;
+    /// use orientate::vehicle::VehicleState;
+    /// use orientate::vehicle::pronav::Engagement;
+    /// use orientate_examples::metrics::MissDistanceMetrics;
+    ///
+    /// let mut metrics = MissDistanceMetrics::<f64, 2>::new();
+    /// let state = VehicleState::new(Vector2::zeros(), Vector2::zeros());
+    /// let engagement = Engagement::new(state, state, Vector2::zeros());
+    /// assert_eq!(metrics.record(f64::NAN, &engagement, &Vector2::zeros()), Err(GuidanceError::NonFinite));
+    /// assert_eq!(metrics.samples(), 0);
+    /// ```
+    pub fn record(
+        &mut self,
+        time: T,
+        engagement: &Engagement<T, N>,
+        commanded_acceleration: &SVector<T, N>,
+    ) -> Result<(), GuidanceError> {
+        if !time.is_finite() || !engagement.is_finite() || !commanded_acceleration.iter().all(ComplexField::is_finite) {
+            return Err(GuidanceError::NonFinite);
+        }
+        let relative_position = engagement.target.position - engagement.pursuer.position;
+        let relative_velocity = engagement.target.velocity - engagement.pursuer.velocity;
+        let command_norm = commanded_acceleration.norm();
+        let command_norm_sq = command_norm * command_norm;
+        let range = relative_position.norm();
+        if !relative_position.iter().all(ComplexField::is_finite)
+            || !relative_velocity.iter().all(ComplexField::is_finite)
+            || !command_norm_sq.is_finite()
+            || !range.is_finite()
+        {
+            return Err(GuidanceError::NonFinite);
+        }
+
+        let (mut miss_distance, mut closest_time, mut closest_relative_velocity, mut control_effort) = (
+            self.miss_distance,
+            self.closest_time,
+            self.closest_relative_velocity,
+            self.control_effort,
+        );
+
+        if let Some((prev_time, prev_position, prev_velocity, prev_command_norm_sq)) = self.previous {
+            let delta_time = time - prev_time;
+            if delta_time < T::zero() {
+                return Err(GuidanceError::InvalidParameter);
+            }
+            let half = T::one() / (T::one() + T::one());
+            control_effort += (prev_command_norm_sq + command_norm_sq) * half * delta_time;
+            if !control_effort.is_finite() {
+                return Err(GuidanceError::NonFinite);
+            }
+            let step = relative_position - prev_position;
+            let step_norm_sq = step.norm_squared();
+            if step_norm_sq > T::zero() && step_norm_sq.is_finite() {
+                let fraction = (-(prev_position.dot(&step)) / step_norm_sq).clamp(T::zero(), T::one());
+                let interp_position = prev_position + step * fraction;
+                let interp_distance = interp_position.norm();
+                if interp_distance.is_finite() && interp_distance < miss_distance {
+                    miss_distance = interp_distance;
+                    closest_time = prev_time + delta_time * fraction;
+                    closest_relative_velocity = prev_velocity + (relative_velocity - prev_velocity) * fraction;
+                }
+            }
+            if range < miss_distance {
+                miss_distance = range;
+                closest_time = time;
+                closest_relative_velocity = relative_velocity;
+            }
+        } else {
+            miss_distance = range;
+            closest_time = time;
+            closest_relative_velocity = relative_velocity;
+        }
+
+        self.previous = Some((time, relative_position, relative_velocity, command_norm_sq));
+        self.miss_distance = miss_distance;
+        self.closest_time = closest_time;
+        self.closest_relative_velocity = closest_relative_velocity;
+        self.peak_acceleration = self.peak_acceleration.max(command_norm);
+        self.control_effort = control_effort;
+        self.samples = self.samples.saturating_add(1);
+        Ok(())
+    }
+
+    /// The number of recorded samples.
+    ///
+    /// # Returns
+    ///
+    /// The sample count.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate_examples::metrics::MissDistanceMetrics;
+    ///
+    /// assert_eq!(MissDistanceMetrics::<f64, 2>::new().samples(), 0);
+    /// ```
+    pub const fn samples(&self) -> u32 {
+        self.samples
+    }
+
+    /// The smallest distance between pursuer and target seen so far.
+    ///
+    /// # Returns
+    ///
+    /// The miss distance, or `None` before the first sample.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate_examples::metrics::MissDistanceMetrics;
+    ///
+    /// assert_eq!(MissDistanceMetrics::<f32, 3>::new().miss_distance(), None);
+    /// ```
+    pub fn miss_distance(&self) -> Option<T> {
+        (self.samples > 0).then_some(self.miss_distance)
+    }
+
+    /// The time at which closest approach occurred.
+    ///
+    /// # Returns
+    ///
+    /// The time of closest approach, or `None` before the first sample.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate_examples::metrics::MissDistanceMetrics;
+    ///
+    /// assert_eq!(MissDistanceMetrics::<f64, 2>::new().closest_time(), None);
+    /// ```
+    pub fn closest_time(&self) -> Option<T> {
+        (self.samples > 0).then_some(self.closest_time)
+    }
+
+    /// The relative velocity $v_T - v_P$ at closest approach.
+    ///
+    /// # Returns
+    ///
+    /// The relative velocity vector, or `None` before the first sample.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate_examples::metrics::MissDistanceMetrics;
+    ///
+    /// assert_eq!(MissDistanceMetrics::<f64, 2>::new().closest_relative_velocity(), None);
+    /// ```
+    pub fn closest_relative_velocity(&self) -> Option<SVector<T, N>> {
+        (self.samples > 0).then_some(self.closest_relative_velocity)
+    }
+
+    /// The largest commanded acceleration magnitude seen so far.
+    ///
+    /// # Returns
+    ///
+    /// $\max_k \lVert a_{c,k} \rVert$, zero before the first sample.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate_examples::metrics::MissDistanceMetrics;
+    ///
+    /// assert_eq!(MissDistanceMetrics::<f64, 2>::new().peak_acceleration(), 0.0);
+    /// ```
+    pub const fn peak_acceleration(&self) -> T {
+        self.peak_acceleration
+    }
+
+    /// The integrated control effort $\int \lVert a_c \rVert^2 \quad dt$.
+    ///
+    /// # Returns
+    ///
+    /// The accumulated squared acceleration integral, zero before the second sample.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate_examples::metrics::MissDistanceMetrics;
+    ///
+    /// assert_eq!(MissDistanceMetrics::<f64, 2>::new().control_effort(), 0.0);
+    /// ```
+    pub const fn control_effort(&self) -> T {
+        self.control_effort
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{AxisLimits, CrossTrackMetrics, LimitMetrics, TrackingMetrics, WaypointTimes};
+    use super::{AxisLimits, CrossTrackMetrics, LimitMetrics, MissDistanceMetrics, TrackingMetrics, WaypointTimes};
     use nalgebra::{Vector1, Vector2};
+    use orientate::vehicle::VehicleState;
+    use orientate::vehicle::pronav::Engagement;
     use orientate::{GuidanceError, Progress, Setpoint, Waypoint};
 
     #[test]
@@ -1202,5 +1495,40 @@ mod tests {
             Err(GuidanceError::NonFinite)
         );
         assert_eq!(times, before);
+    }
+
+    #[test]
+    fn miss_distance_refines_between_samples_and_tracks_effort() {
+        let mut metrics = MissDistanceMetrics::<f64, 2>::default();
+        let target = VehicleState::new(Vector2::new(0.0, 3.0), Vector2::zeros());
+        let first = Engagement::new(
+            VehicleState::new(Vector2::new(-10.0, 0.0), Vector2::new(20.0, 0.0)),
+            target,
+            Vector2::zeros(),
+        );
+        let second = Engagement::new(
+            VehicleState::new(Vector2::new(10.0, 0.0), Vector2::new(20.0, 0.0)),
+            target,
+            Vector2::zeros(),
+        );
+        metrics.record(0.0, &first, &Vector2::new(0.0, 2.0)).unwrap();
+        metrics.record(1.0, &second, &Vector2::new(0.0, 4.0)).unwrap();
+        assert!((metrics.miss_distance().unwrap() - 3.0).abs() < 1e-12);
+        assert!((metrics.closest_time().unwrap() - 0.5).abs() < 1e-12);
+        assert_eq!(metrics.closest_relative_velocity(), Some(Vector2::new(-20.0, 0.0)));
+        assert_eq!(metrics.peak_acceleration(), 4.0);
+        // Integral of (4 + 16) / 2 * 1.0 = 10.0.
+        assert!((metrics.control_effort() - 10.0).abs() < 1e-12);
+
+        let before = metrics;
+        assert_eq!(
+            metrics.record(0.5, &second, &Vector2::zeros()),
+            Err(GuidanceError::InvalidParameter)
+        );
+        assert_eq!(
+            metrics.record(2.0, &second, &Vector2::new(f64::NAN, 0.0)),
+            Err(GuidanceError::NonFinite)
+        );
+        assert_eq!(metrics, before);
     }
 }

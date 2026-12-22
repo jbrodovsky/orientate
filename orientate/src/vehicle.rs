@@ -14,10 +14,11 @@
 //! (east, north) it is the mathematical angle, counterclockwise from east. [`Turn::Positive`]
 //! turns the same way.
 //!
+//! - [`dubins`]: shortest curvature-bounded Dubins paths between planar poses
+//! - [`formation`]: single-follower leader-tracking guidance for planar formations
 //! - [`path`]: paths, and the laws that follow them: LOS and ILOS, pure pursuit, vector field,
 //!   with loitering missions (v0.3)
 //! - [`pronav`]: proportional navigation and terminal-angle guidance for intercept and homing
-//!   (v0.4, placeholders)
 //!
 //! # Examples
 //!
@@ -33,6 +34,8 @@
 //! # Ok::<(), &str>(())
 //! ```
 
+pub mod dubins;
+pub mod formation;
 pub mod path;
 pub mod pronav;
 

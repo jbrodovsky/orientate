@@ -9,8 +9,7 @@
 //!
 //! **Status:** 0.x, so a minor version may break the API (see the changelog). In place:
 //! configuration-space laws, a [`Sampler`] playing back a [`LinearSegment`] or [`ViaPoints`] and
-//! a [`Sequencer`] walking a [`Mission`], and vehicle path following in [`vehicle::path`].
-//! Homing in [`vehicle::pronav`] is a placeholder until v0.4.
+//! a [`Sequencer`] walking a [`Mission`], and vehicle path following and homing in [`vehicle`].
 //!
 //! - [`configuration`]: the [`Configuration`] trait, with difference $q \boxminus q_0$ and
 //!   retraction $q_0 \boxplus \delta$
@@ -25,7 +24,7 @@
 //!   the guidance law that plays one back
 //! - [`mission`]: [`Mission`], a fixed-capacity list of waypoints, and [`Sequencer`], the law
 //!   that walks it leg by leg
-//! - [`vehicle`]: vehicle path following and loiter, and homing (v0.4, planned)
+//! - [`vehicle`]: vehicle path following, loiter and homing
 //! - [`error`]: [`GuidanceError`], returned by every fallible call
 //!
 //! The scalar, [`Configuration::Scalar`], is any `RealField + Copy`, so `f32` and `f64` share

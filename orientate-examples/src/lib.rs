@@ -18,9 +18,12 @@
 //! - [`harness`]: closed-loop runs and command-line options shared by every example
 //! - [`figure`]: the SVG figures of the user guide, written with `--figure`
 //! - [`metrics`]: tracking-error, limit-violation, cross-track and time-to-waypoint metrics
+//! - [`homing`]: target motion models and a point-mass interceptor with optional autopilot lag
+//! - [`metrics`]: tracking-error, limit-violation, cross-track, time-to-waypoint and miss-distance
+//!   metrics
 //!
 //! The vehicle plant is generic on purpose: callers adapt it to their own vehicle rather than
-//! pick a named model. Target motion arrives with the milestone that needs it.
+//! pick a named model.
 //!
 //! # Examples
 //!
@@ -55,6 +58,7 @@ pub mod figure;
 pub mod harness;
 pub mod legs;
 #[cfg(feature = "std")]
+pub mod homing;
 pub mod metrics;
 pub mod patrol;
 pub mod plant;

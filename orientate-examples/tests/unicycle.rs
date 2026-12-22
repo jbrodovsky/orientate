@@ -8,11 +8,12 @@
 
 use core::f64::consts::{PI, TAU};
 use nalgebra::{SVector, Vector2};
-use orientate::vehicle::Turn;
+use orientate::vehicle::dubins::{DubinsPath, Pose2};
 use orientate::vehicle::path::{
     CourseSetpoint, IntegralLineOfSight, Line, LineOfSight, Loiter, LoiterLimit, Orbit, Path, PathState, PurePursuit,
     VectorField,
 };
+use orientate::vehicle::{Turn, wrap_angle};
 use orientate::{Guidance, GuidanceError, Mission, Progress, Sequencer, SwitchingRule, Waypoint};
 use orientate_examples::harness;
 use orientate_examples::metrics::{CrossTrackMetrics, WaypointTimes};
@@ -309,4 +310,37 @@ fn line_of_sight_walks_a_mission_with_a_loiter_for_turns() {
         let at_arrival = errors.last_error().unwrap().abs();
         assert!(at_arrival < 0.5, "leg {index} ends {at_arrival} m off");
     }
+}
+
+#[test]
+fn unicycle_follows_a_dubins_path_to_goal_pose() {
+    // Min turn radius = speed / max_turn_rate = 5.0 / 0.25 = 20 m; plan with 25 m margin.
+    let start = Pose2::new(Vector2::zeros(), 0.0);
+    let goal = Pose2::new(Vector2::new(100.0, 60.0), PI * 0.75);
+    let path = DubinsPath::shortest(start, goal, 25.0).unwrap();
+    let mut law = LineOfSight::new(15.0).unwrap();
+    let autopilot = HeadingAutopilot::new(6.0).unwrap();
+    let calm = Vector2::zeros();
+    let mut vehicle = Unicycle::new(start.position, start.course, SPEED, 0.25).unwrap();
+    let mut min_goal_distance = f64::INFINITY;
+    let mut arrival_heading_error = f64::INFINITY;
+    for _ in 0..10_000 {
+        let state = PathState::new(&vehicle.vehicle_state(&calm), &path).unwrap();
+        let setpoint = law.update(&state, TIME_STEP).unwrap();
+        let turn_rate = autopilot.turn_rate(&setpoint, vehicle.heading()).unwrap();
+        vehicle.step(turn_rate, &calm, TIME_STEP).unwrap();
+        let distance = (vehicle.position() - goal.position).norm();
+        if distance < min_goal_distance {
+            min_goal_distance = distance;
+            arrival_heading_error = wrap_angle(vehicle.heading() - goal.course).abs();
+        }
+        if distance < 1.0 {
+            break;
+        }
+    }
+    assert!(min_goal_distance < 2.0, "min goal distance {min_goal_distance} m");
+    assert!(
+        arrival_heading_error < 0.2,
+        "arrival heading error {arrival_heading_error} rad"
+    );
 }

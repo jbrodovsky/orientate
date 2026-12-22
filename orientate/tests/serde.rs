@@ -5,6 +5,10 @@
 #![cfg(feature = "serde")]
 
 use nalgebra::{SVector, Unit, UnitQuaternion, Vector2, Vector3};
+use orientate::vehicle::VehicleState;
+use orientate::vehicle::dubins::{DubinsWord, Pose2};
+use orientate::vehicle::formation::{FormationOffset, FormationState, LeaderState};
+use orientate::vehicle::pronav::{AccelerationSetpoint, AugmentationBase, Engagement};
 use orientate::{Mission, Setpoint, SwitchingRule, Trajectory, TrajectoryPoint, Waypoint};
 use proptest::prelude::*;
 
@@ -296,4 +300,62 @@ proptest! {
         let json = serde_json::to_string(&mission).unwrap();
         prop_assert_eq!(serde_json::from_str::<Mission<SVector<f64, 3>, 8>>(&json).unwrap(), mission);
     }
+}
+
+#[test]
+fn vehicle_contracts_round_trip_and_reject_unknown_fields() {
+    let pursuer = VehicleState::new(Vector2::new(1.0, 2.0), Vector2::new(300.0, 0.0));
+    let target = VehicleState::new(Vector2::new(5000.0, 100.0), Vector2::new(-100.0, 20.0));
+    let engagement = Engagement::new(pursuer, target, Vector2::new(0.0, 9.81));
+    let json = serde_json::to_string(&engagement).unwrap();
+    assert_eq!(serde_json::from_str::<Engagement<f64, 2>>(&json).unwrap(), engagement);
+    assert!(
+        serde_json::from_str::<Engagement<f64, 2>>(
+            r#"{"pursuer":{"position":[0.0,0.0],"velocity":[0.0,0.0]},"target":{"position":[0.0,0.0],"velocity":[0.0,0.0]},"target_acceleration":[0.0,0.0],"extra":1}"#
+        )
+        .is_err()
+    );
+
+    let command = AccelerationSetpoint::new(Vector2::new(12.5, -3.0));
+    let cmd_json = serde_json::to_string(&command).unwrap();
+    assert_eq!(
+        serde_json::from_str::<AccelerationSetpoint<f64, 2>>(&cmd_json).unwrap(),
+        command
+    );
+    assert!(serde_json::from_str::<AccelerationSetpoint<f64, 2>>(r#"{"acceleration":[1.0,2.0],"bad":true}"#).is_err());
+
+    let base_json = serde_json::to_string(&AugmentationBase::Pure).unwrap();
+    assert_eq!(
+        serde_json::from_str::<AugmentationBase>(&base_json).unwrap(),
+        AugmentationBase::Pure
+    );
+
+    let pose = Pose2::new(Vector2::new(10.0, -5.0), 0.75);
+    let pose_json = serde_json::to_string(&pose).unwrap();
+    assert_eq!(serde_json::from_str::<Pose2<f64>>(&pose_json).unwrap(), pose);
+    assert!(serde_json::from_str::<Pose2<f64>>(r#"{"position":[0.0,0.0],"course":0.0,"heading":0.0}"#).is_err());
+
+    for word in DubinsWord::ALL {
+        let word_json = serde_json::to_string(&word).unwrap();
+        assert_eq!(serde_json::from_str::<DubinsWord>(&word_json).unwrap(), word);
+    }
+
+    let offset = FormationOffset::new(-20.0, 15.0);
+    let offset_json = serde_json::to_string(&offset).unwrap();
+    assert_eq!(
+        serde_json::from_str::<FormationOffset<f64>>(&offset_json).unwrap(),
+        offset
+    );
+    assert!(serde_json::from_str::<FormationOffset<f64>>(r#"{"along":0.0,"across":0.0,"up":0.0}"#).is_err());
+
+    let leader = LeaderState::new(target, 0.5, 0.1);
+    let leader_json = serde_json::to_string(&leader).unwrap();
+    assert_eq!(serde_json::from_str::<LeaderState<f64>>(&leader_json).unwrap(), leader);
+
+    let formation = FormationState::new(pursuer, leader);
+    let formation_json = serde_json::to_string(&formation).unwrap();
+    assert_eq!(
+        serde_json::from_str::<FormationState<f64>>(&formation_json).unwrap(),
+        formation
+    );
 }
