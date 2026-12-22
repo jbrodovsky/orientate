@@ -4,7 +4,7 @@ use nalgebra::{Vector2, Vector3};
 use orientate::Guidance;
 use orientate::vehicle::pronav::{
     AccelerationSetpoint, AugmentationBase, AugmentedProportionalNavigation, Engagement, PureProportionalNavigation,
-    TrueProportionalNavigation,
+    TerminalAngleGuidance, TrueProportionalNavigation,
 };
 use orientate_examples::homing::{
     ConstantAccelerationTarget, ConstantVelocityTarget, HomingVehicle, StationaryTarget, TargetModel, WeavingTarget,
@@ -158,4 +158,34 @@ fn augmented_pn_outperforms_pn_against_maneuvering_targets() {
     let mut vehicle_3d = HomingVehicle::new(Vector3::zeros(), Vector3::new(600.0, 0.0, 0.0), max_accel, 0.15).unwrap();
     let weave_metrics = run_homing(&mut apn_3d, &mut vehicle_3d, &weave, time_step, 10_000);
     assert!(weave_metrics.miss_distance().unwrap() < 1.0, "{weave_metrics:?}");
+}
+
+#[test]
+fn terminal_angle_guidance_hits_requested_impact_direction() {
+    let stationary = StationaryTarget::new(Vector2::new(2000.0, 0.0)).unwrap();
+    let desired = Vector2::new(0.0, -1.0);
+    let mut law = TerminalAngleGuidance::new(desired, 200.0).unwrap();
+    let mut pursuer = HomingVehicle::new(Vector2::zeros(), Vector2::new(200.0, 0.0), 200.0, 0.0).unwrap();
+    let metrics = run_homing(&mut law, &mut pursuer, &stationary, 0.005, 10_000);
+    assert!(metrics.miss_distance().unwrap() < 0.5, "{metrics:?}");
+    let impact_velocity = -metrics.closest_relative_velocity().unwrap();
+    let cosine = impact_velocity.normalize().dot(&desired);
+    assert!(
+        cosine > 0.995,
+        "2D impact direction {impact_velocity:?} missed desired {desired:?} (cos = {cosine})"
+    );
+
+    // 3D oblique dive angle.
+    let target_3d = StationaryTarget::new(Vector3::new(2500.0, 0.0, 0.0)).unwrap();
+    let desired_3d = Vector3::new(0.5, -0.5, -1.0).normalize();
+    let mut law_3d = TerminalAngleGuidance::new(desired_3d, 200.0).unwrap();
+    let mut pursuer_3d = HomingVehicle::new(Vector3::zeros(), Vector3::new(250.0, 0.0, 0.0), 200.0, 0.0).unwrap();
+    let metrics_3d = run_homing(&mut law_3d, &mut pursuer_3d, &target_3d, 0.005, 10_000);
+    assert!(metrics_3d.miss_distance().unwrap() < 0.5, "{metrics_3d:?}");
+    let impact_3d = -metrics_3d.closest_relative_velocity().unwrap().normalize();
+    let cosine_3d = impact_3d.dot(&desired_3d);
+    assert!(
+        cosine_3d > 0.99,
+        "3D impact direction {impact_3d:?} missed desired {desired_3d:?} (cos = {cosine_3d})"
+    );
 }

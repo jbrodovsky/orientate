@@ -14,7 +14,7 @@
 //! - [`AugmentedProportionalNavigation`]: adds the target's acceleration for a maneuvering
 //!   target, over either true or pure PN ([#18](https://github.com/jbrodovsky/orientate/issues/18))
 //! - [`TerminalAngleGuidance`]: optimal guidance that also meets a terminal approach direction
-//!   (placeholder, [#27](https://github.com/jbrodovsky/orientate/issues/27))
+//!   ([#27](https://github.com/jbrodovsky/orientate/issues/27))
 //!
 //! # Examples
 //!
@@ -37,8 +37,7 @@
 //! # Ok::<(), GuidanceError>(())
 //! ```
 
-// TODO(James): this module is placeholder scaffolding only. Write the laws, settle the state and
-// setpoint types, and drop `GuidanceError::NotImplemented` once nothing returns it.
+// Law implementations replace the former placeholder scaffolding.
 
 use core::marker::PhantomData;
 
@@ -225,6 +224,7 @@ impl<T: RealField + Copy> NavigationGains<T> {
 /// Line-of-sight kinematics extracted from a validated closing [`Engagement`].
 struct EngagementKinematics<T: RealField + Copy, const N: usize> {
     unit_los: SVector<T, N>,
+    range: T,
     closing_speed: T,
     los_rate: SVector<T, N>,
     los_normal_velocity: SVector<T, N>,
@@ -264,6 +264,7 @@ fn engagement_kinematics<T: RealField + Copy, const N: usize>(
     let los_rate = los_normal_velocity.unscale(range);
     Ok(Some(EngagementKinematics {
         unit_los,
+        range,
         closing_speed,
         los_rate,
         los_normal_velocity,
@@ -380,16 +381,28 @@ fn saturate_direction<T: RealField + Copy, const N: usize>(
     Ok(saturated)
 }
 
-/// Checks the inputs every placeholder update reads, then reports that the law is not written.
-fn placeholder_update<T: RealField + Copy, const N: usize>(
-    state: &Engagement<T, N>,
-    time_step: T,
-) -> Result<AccelerationSetpoint<T, N>, GuidanceError> {
-    positive(time_step)?;
-    if !state.is_finite() {
-        return Err(GuidanceError::NonFinite);
+/// Picks a deterministic unit vector orthogonal to unit vector `axis` in any dimension $N \ge 2$.
+fn orthogonal_unit<T: RealField + Copy, const N: usize>(axis: &SVector<T, N>) -> SVector<T, N> {
+    let mut least_index = 0;
+    let mut least_magnitude = T::one();
+    for (index, component) in axis.iter().enumerate() {
+        let magnitude = component.abs();
+        if magnitude < least_magnitude {
+            least_magnitude = magnitude;
+            least_index = index;
+        }
     }
-    Err(GuidanceError::NotImplemented)
+    let mut basis = SVector::<T, N>::zeros();
+    if let Some(slot) = basis.get_mut(least_index) {
+        *slot = T::one();
+    }
+    let projected = basis - axis * basis.dot(axis);
+    let norm = projected.norm();
+    if norm > T::zero() && norm.is_finite() {
+        projected.unscale(norm)
+    } else {
+        SVector::zeros()
+    }
 }
 
 /// Pure proportional navigation ([#17](https://github.com/jbrodovsky/orientate/issues/17)).
@@ -886,15 +899,28 @@ impl<T: RealField + Copy, const N: usize> Guidance for AugmentedProportionalNavi
     fn reset(&mut self) {}
 }
 
-/// Optimal guidance with a terminal-angle constraint (placeholder).
+/// Optimal guidance with a terminal-angle constraint.
 ///
 /// Tracked in [#27](https://github.com/jbrodovsky/orientate/issues/27).
 ///
-/// Steers onto the target and arrives travelling along `impact_direction`, with the command
-/// saturated at `max_acceleration`.
+/// Uses closed-form energy-optimal impact-angle control guidance (Ryoo, Cho and Tahk, 2005) to
+/// intercept the target while aligning the terminal velocity along `impact_direction`, saturated
+/// in norm at $a_{\max}$:
 ///
-/// TODO(James): choose the formulation (cost, gains, time-to-go estimate) and write the law.
-/// Until then [`Guidance::update`] returns [`GuidanceError::NotImplemented`].
+/// ```math
+/// a_c = \operatorname{sat}_{a_{\max}}\!\left(
+///   4 V_c \dot{\hat{u}}
+///   + \frac{2 \left( v_{T,\perp} - U \hat{u}_{f,\perp} \right)}{t_{\text{go}}}
+///   + 3 a_{T,\perp}
+/// \right), \qquad t_{\text{go}} = \frac{R}{V_c}
+/// ```
+///
+/// where $U = \lVert v_P \rVert$ and the $\perp$ subscript denotes projection orthogonal to the
+/// unit line of sight $\hat{u}$. When the desired approach is more than $90^\circ$ off the line
+/// of sight ($\hat{u}_f \cdot \hat{u} < 0$), $\hat{u}_{f,\perp}$ is normalized (using a
+/// deterministic orthogonal vector when strictly antiparallel) so the turn command stays strong
+/// through large angle offsets. Returns zero when range is zero or closing speed $V_c \le 0$.
+/// Stateless: `time_step` is checked, not used.
 ///
 /// # Examples
 ///
@@ -904,15 +930,20 @@ impl<T: RealField + Copy, const N: usize> Guidance for AugmentedProportionalNavi
 /// use orientate::vehicle::pronav::{Engagement, TerminalAngleGuidance};
 /// use orientate::{Guidance, GuidanceError};
 ///
-/// let still = VehicleState::new(Vector2::zeros(), Vector2::new(1.0, 0.0));
-/// let engagement = Engagement::new(still, still, Vector2::zeros());
+/// // Approaching straight along +x at 100 m/s toward a target 1000 m ahead, requesting a -y
+/// // impact direction: t_go = 10 s, so curve upward at 20 m/s^2 first to drop down at impact.
+/// let pursuer = VehicleState::new(Vector2::zeros(), Vector2::new(100.0, 0.0));
+/// let target = VehicleState::new(Vector2::new(1000.0, 0.0), Vector2::zeros());
+/// let engagement = Engagement::new(pursuer, target, Vector2::zeros());
 /// let mut law = TerminalAngleGuidance::new(Vector2::new(0.0, -1.0), 100.0)?;
-/// assert_eq!(law.update(&engagement, 0.01), Err(GuidanceError::NotImplemented));
+/// let command = law.update(&engagement, 0.01)?;
+/// assert!((command.acceleration - Vector2::new(0.0, 20.0)).norm() < 1e-12);
 /// # Ok::<(), GuidanceError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TerminalAngleGuidance<T: RealField + Copy, const N: usize> {
     impact_direction: SVector<T, N>,
+    unit_impact: SVector<T, N>,
     max_acceleration: T,
 }
 
@@ -948,9 +979,12 @@ impl<T: RealField + Copy, const N: usize> TerminalAngleGuidance<T, N> {
     /// ```
     pub fn new(impact_direction: SVector<T, N>, max_acceleration: T) -> Result<Self, GuidanceError> {
         finite_vector(&impact_direction)?;
-        positive(impact_direction.norm())?;
+        let Some((unit_impact, _)) = normalize_with_norm(&impact_direction)? else {
+            return Err(GuidanceError::InvalidParameter);
+        };
         Ok(Self {
             impact_direction,
+            unit_impact,
             max_acceleration: positive(max_acceleration)?,
         })
     }
@@ -1002,9 +1036,50 @@ impl<T: RealField + Copy, const N: usize> Guidance for TerminalAngleGuidance<T, 
     type State = Engagement<T, N>;
     type Setpoint = AccelerationSetpoint<T, N>;
 
-    // TODO(James): terminal-angle guidance (#27).
     fn update(&mut self, state: &Engagement<T, N>, time_step: T) -> Result<AccelerationSetpoint<T, N>, GuidanceError> {
-        placeholder_update(state, time_step)
+        let Some(kinematics) = engagement_kinematics(state, time_step)? else {
+            return Ok(AccelerationSetpoint::new(SVector::zeros()));
+        };
+        let two = T::one() + T::one();
+        let three = two + T::one();
+        let four = two + two;
+
+        let unit_los = kinematics.unit_los;
+        let pursuer_speed = normalize_with_norm(&state.pursuer.velocity)?.map_or_else(T::zero, |(_, norm)| norm);
+        let target_velocity_normal = state.target.velocity - unit_los * state.target.velocity.dot(&unit_los);
+        let target_accel_normal = state.target_acceleration - unit_los * state.target_acceleration.dot(&unit_los);
+
+        let impact_dot = self.unit_impact.dot(&unit_los);
+        let raw_impact_normal = self.unit_impact - unit_los * impact_dot;
+        let impact_normal = if impact_dot < T::zero() {
+            match normalize_with_norm(&raw_impact_normal)? {
+                Some((unit, _)) if raw_impact_normal.norm() > T::default_epsilon().sqrt() => unit,
+                _ => orthogonal_unit(&unit_los),
+            }
+        } else {
+            raw_impact_normal
+        };
+
+        let bias_velocity = target_velocity_normal - impact_normal.scale(pursuer_speed);
+        let time_to_go = kinematics.range / kinematics.closing_speed;
+        let pn_term = true_pn_command(&kinematics, four, self.max_acceleration)?;
+        let command = if time_to_go > T::zero() && time_to_go.is_finite() {
+            let bias_term = bias_velocity.scale(two / time_to_go);
+            let accel_term = target_accel_normal.scale(three);
+            let sum = pn_term + bias_term + accel_term;
+            if sum.iter().all(ComplexField::is_finite) {
+                sum
+            } else {
+                let fallback = kinematics.los_normal_velocity.scale(four) + bias_velocity.scale(two);
+                saturate_direction(&fallback, self.max_acceleration)?
+            }
+        } else if time_to_go == T::zero() {
+            let fallback = kinematics.los_normal_velocity.scale(four) + bias_velocity.scale(two);
+            saturate_direction(&fallback, self.max_acceleration)?
+        } else {
+            pn_term + target_accel_normal.scale(three)
+        };
+        saturate_acceleration(&command, self.max_acceleration)
     }
 
     fn reset(&mut self) {}
@@ -1021,22 +1096,39 @@ mod tests {
         Engagement::new(pursuer, target, Vector2::zeros())
     }
 
-    fn assert_placeholder<G>(law: &mut G)
-    where
-        G: Guidance<Scalar = f64, State = Engagement<f64, 2>, Setpoint = AccelerationSetpoint<f64, 2>>,
-    {
-        let mut bad = engagement();
-        bad.target_acceleration.x = f64::NAN;
-        assert_eq!(law.update(&engagement(), 0.01), Err(GuidanceError::NotImplemented));
-        assert_eq!(law.update(&engagement(), 0.0), Err(GuidanceError::InvalidParameter));
-        assert_eq!(law.update(&engagement(), f64::NAN), Err(GuidanceError::NonFinite));
-        assert_eq!(law.update(&bad, 0.01), Err(GuidanceError::NonFinite));
-        law.reset();
-    }
-
     #[test]
-    fn placeholders_check_inputs_then_report_not_implemented() {
-        assert_placeholder(&mut TerminalAngleGuidance::new(Vector2::new(0.0, -1.0), 50.0).unwrap());
+    fn terminal_angle_matches_analytic_bias_and_handles_antiparallel_case() {
+        let pursuer = VehicleState::new(Vector2::zeros(), Vector2::new(100.0, 0.0));
+        let target = VehicleState::new(Vector2::new(1000.0, 0.0), Vector2::zeros());
+        let engagement = Engagement::new(pursuer, target, Vector2::zeros());
+
+        let mut dive = TerminalAngleGuidance::<f64, 2>::new(Vector2::new(0.0, -1.0), 100.0).unwrap();
+        let command = dive.update(&engagement, 0.01).unwrap().acceleration;
+        assert!((command - Vector2::new(0.0, 20.0)).norm() < 1e-12);
+        assert!(command.dot(&Vector2::x()).abs() < 1e-12);
+
+        // Straight along the requested impact direction gives zero command.
+        let mut head_on = TerminalAngleGuidance::<f64, 2>::new(Vector2::new(1.0, 0.0), 100.0).unwrap();
+        assert!(head_on.update(&engagement, 0.01).unwrap().acceleration.norm() < 1e-12);
+
+        // Antiparallel impact direction still commands a strong lateral turn normal to LOS.
+        let mut reverse = TerminalAngleGuidance::<f64, 2>::new(Vector2::new(-1.0, 0.0), 100.0).unwrap();
+        let reverse_cmd = reverse.update(&engagement, 0.01).unwrap().acceleration;
+        assert!((reverse_cmd.norm() - 20.0_f64).abs() < 1e-12);
+        assert!(reverse_cmd.dot(&Vector2::x()).abs() < 1e-12);
+
+        // Edge cases and validation.
+        assert_eq!(
+            dive.update(&Engagement::new(pursuer, pursuer, Vector2::zeros()), 0.01)
+                .unwrap()
+                .acceleration,
+            Vector2::zeros()
+        );
+        let mut bad = engagement;
+        bad.target_acceleration.x = f64::NAN;
+        assert_eq!(dive.update(&bad, 0.01), Err(GuidanceError::NonFinite));
+        assert_eq!(dive.update(&engagement, 0.0), Err(GuidanceError::InvalidParameter));
+        dive.reset();
     }
 
     #[test]
