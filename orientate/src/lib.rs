@@ -2,17 +2,17 @@
 //!
 //! Guidance turns a plan into setpoints: given where a system is and where it should go, it
 //! computes the reference the controller tracks next. The core works in any [`Configuration`]
-//! space: an $N$-dimensional vector, `nalgebra::SVector<T, N>`, whatever its axes mean
-//! (positions, joint angles), an orientation, `nalgebra::UnitQuaternion<T>`, or a space of
-//! your own. It is `no_std`, never allocates and never
-//! panics, so the same code runs in a simulation and on a microcontroller.
+//! space built on [`estimate::manifold::Manifold`]: an $N$-dimensional vector
+//! (`nalgebra::SVector<T, N>`), a planar rotation ([`So2`](configuration::So2)), a 3-D
+//! orientation ([`So3`](configuration::So3)), or a space of your own. It is `no_std`, never
+//! allocates and never panics, so the same code runs in a simulation and on a microcontroller.
 //!
 //! **Status:** 0.x, so a minor version may break the API (see the changelog). In place:
 //! configuration-space laws, a [`Sampler`] playing back a [`LinearSegment`] or [`ViaPoints`] and
 //! a [`Sequencer`] walking a [`Mission`], and vehicle path following and homing in [`vehicle`].
 //!
-//! - [`configuration`]: the [`Configuration`] trait, with difference $q \boxminus q_0$ and
-//!   retraction $q_0 \boxplus \delta$
+//! - [`configuration`]: the [`Configuration`] trait extending [`estimate::manifold::Manifold`]
+//!   ($\boxplus$ and $\boxminus$), with implementations for vectors, $SO(2)$ and $SO(3)$
 //! - [`guidance`]: the [`Guidance`] trait and the [`Setpoint`]
 //! - [`waypoint`]: [`Waypoint`], a configuration to reach
 //! - [`trajectory`]: [`Trajectory`], a fixed-capacity, time-parameterized sequence of setpoints,
@@ -27,9 +27,9 @@
 //! - [`vehicle`]: vehicle path following, loiter and homing
 //! - [`error`]: [`GuidanceError`], returned by every fallible call
 //!
-//! The scalar, [`Configuration::Scalar`], is any `RealField + Copy`, so `f32` and `f64` share
-//! one implementation.
-//! [`nalgebra`] is re-exported for convenience.
+//! The scalar, [`Manifold::Scalar`](configuration::Manifold::Scalar), is any `RealField + Copy`,
+//! so `f32` and `f64` share one implementation.
+//! [`nalgebra`] and [`estimate`] are re-exported for convenience.
 //!
 //! # Features
 //!
@@ -37,11 +37,11 @@
 //!   `libm`.
 //! - `serde`: `Serialize` and `Deserialize` for [`Waypoint`], [`Trajectory`],
 //!   [`TrajectoryPoint`], [`Setpoint`], [`Mission`] and [`SwitchingRule`], with or without
-//!   `std`. A waypoint, trajectory or mission is checked as it is read, exactly as its
-//!   constructor checks it, and a quaternion that is not unit length is refused, so data off a
-//!   link can't break an invariant. An unknown field is an error, so a misspelled optional field
-//!   can't silently take its default. With `serde_json`, turn on its `float_roundtrip` feature to
-//!   read floats back bit for bit.
+//!   `std`, for any configuration implementing `serde`. A waypoint, trajectory or mission is
+//!   checked as it is read, exactly as its constructor checks it, and a configuration that fails
+//!   [`Configuration::is_valid`] is refused, so data off a link can't break an invariant. An
+//!   unknown field is an error, so a misspelled optional field can't silently take its default.
+//!   With `serde_json`, turn on its `float_roundtrip` feature to read floats back bit for bit.
 //!
 //! # Examples
 //!
@@ -126,3 +126,6 @@ pub use waypoint::{Waypoint, WaypointBuilder};
 ///
 /// Outside this crate, depend on `nalgebra` directly (see AGENTS.md).
 pub use nalgebra;
+
+/// Re-export of the manifold and Lie group crate, which appears in this crate's public API.
+pub use estimate;

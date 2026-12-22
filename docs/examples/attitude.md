@@ -27,7 +27,7 @@ A mission of orientations, with a hold at each. A waypoint's acceptance radius i
 --8<-- "orientate-examples/examples/attitude_slew.rs:mission"
 ```
 
-`LegFollower` is the same type the [two-link arm](two-link-arm.md) uses. On `UnitQuaternion` each leg becomes an
+`LegFollower` is the same type the [two-link arm](two-link-arm.md) uses. On `So3<f64, Right>` each leg becomes an
 [orientation segment](../guidance/orientation.md): a turn about one fixed axis, by the shortest way, as fast as the limits
 allow.
 

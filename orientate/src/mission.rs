@@ -63,9 +63,10 @@
 //! # Ok::<(), GuidanceError>(())
 //! ```
 
-use nalgebra::RealField;
+use nalgebra::allocator::Allocator;
+use nalgebra::{ComplexField, DefaultAllocator, RealField};
 
-use crate::configuration::{Configuration, TangentOperations};
+use crate::configuration::{Configuration, Tangent};
 use crate::reference::compensated_sum;
 use crate::storage::FixedVec;
 use crate::time_scaling::constant;
@@ -99,17 +100,27 @@ use crate::{Guidance, GuidanceError, Waypoint};
 /// # Ok::<(), GuidanceError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Mission<C: Configuration, const CAP: usize> {
+pub struct Mission<C: Configuration, const CAP: usize>
+where
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+{
     waypoints: FixedVec<Waypoint<C>, CAP>,
 }
 
-impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Default for Mission<C, CAP> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Default for Mission<C, CAP>
+where
+    DefaultAllocator: Allocator<C::Dim>,
+{
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Mission<C, CAP> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Mission<C, CAP>
+where
+    DefaultAllocator: Allocator<C::Dim>,
+{
     /// Creates an empty mission.
     ///
     /// # Returns
@@ -295,7 +306,8 @@ impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Missio
 impl<C, const CAP: usize> serde::Serialize for Mission<C, CAP>
 where
     C: Configuration + serde::Serialize,
-    C::Scalar: serde::Serialize,
+    C::Scalar: Copy + serde::Serialize,
+    DefaultAllocator: Allocator<C::Dim>,
 {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.waypoints().serialize(serializer)
@@ -307,7 +319,8 @@ where
 impl<'de, C, const CAP: usize> serde::Deserialize<'de> for Mission<C, CAP>
 where
     C: Configuration + serde::Deserialize<'de>,
-    C::Scalar: serde::Deserialize<'de>,
+    C::Scalar: Copy + serde::Deserialize<'de>,
+    DefaultAllocator: Allocator<C::Dim>,
 {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         deserializer.deserialize_seq(MissionVisitor(core::marker::PhantomData))
@@ -323,7 +336,8 @@ struct MissionVisitor<C, const CAP: usize>(core::marker::PhantomData<C>);
 impl<'de, C, const CAP: usize> serde::de::Visitor<'de> for MissionVisitor<C, CAP>
 where
     C: Configuration + serde::Deserialize<'de>,
-    C::Scalar: serde::Deserialize<'de>,
+    C::Scalar: Copy + serde::Deserialize<'de>,
+    DefaultAllocator: Allocator<C::Dim>,
 {
     type Value = Mission<C, CAP>;
 
@@ -408,7 +422,11 @@ pub enum SwitchingRule {
 /// # Ok::<(), GuidanceError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Progress<C: Configuration> {
+pub enum Progress<C: Configuration>
+where
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+{
     /// Moving along leg `index`, from `start` toward `waypoint`.
     Moving {
         /// The index $i$ of the waypoint the leg ends at.
@@ -441,7 +459,10 @@ pub enum Progress<C: Configuration> {
     },
 }
 
-impl<C: Configuration<Scalar = T>, T: RealField + Copy> Progress<C> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy> Progress<C>
+where
+    DefaultAllocator: Allocator<C::Dim>,
+{
     /// The configuration to move toward or hold at.
     ///
     /// # Returns
@@ -505,7 +526,11 @@ impl<C: Configuration<Scalar = T>, T: RealField + Copy> Progress<C> {
 /// # Ok::<(), GuidanceError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Sequencer<C: Configuration, const CAP: usize> {
+pub struct Sequencer<C: Configuration, const CAP: usize>
+where
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+{
     mission: Mission<C, CAP>,
     /// The first waypoint of `mission`, which `new` checked exists.
     first_waypoint: Waypoint<C>,
@@ -517,7 +542,10 @@ pub struct Sequencer<C: Configuration, const CAP: usize> {
     hold_timer_error: C::Scalar,
 }
 
-impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Sequencer<C, CAP> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Sequencer<C, CAP>
+where
+    DefaultAllocator: Allocator<C::Dim>,
+{
     /// Creates a sequencer at the start of a mission.
     ///
     /// # Arguments
@@ -772,7 +800,10 @@ impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Sequen
     }
 }
 
-impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Guidance for Sequencer<C, CAP> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Guidance for Sequencer<C, CAP>
+where
+    DefaultAllocator: Allocator<C::Dim>,
+{
     type Scalar = T;
     type State = C;
     type Setpoint = Progress<C>;
@@ -855,7 +886,10 @@ fn passed_leg_plane<C: Configuration<Scalar = T>, T: RealField + Copy>(
     configuration: &C,
     start: &C,
     waypoint: &C,
-) -> bool {
+) -> bool
+where
+    DefaultAllocator: Allocator<C::Dim>,
+{
     let leg_back = sign_safe_difference(start, waypoint);
     let leg_scale = leg_back.amax();
     if leg_scale == T::zero() {
@@ -880,13 +914,17 @@ fn passed_leg_plane<C: Configuration<Scalar = T>, T: RealField + Copy>(
 /// $\tfrac{1}{2} q + \tfrac{1}{2} q_i$, which can't overflow for finite inputs, so
 /// $m - q_i$ has the signs of $q - q_i$. The direct difference is exact for subnormals, where
 /// halving first would round away their last bit.
-fn sign_safe_difference<C: Configuration>(configuration: &C, base: &C) -> C::Tangent {
-    let difference = configuration.difference(base);
-    if difference.is_finite() {
+fn sign_safe_difference<C: Configuration>(configuration: &C, base: &C) -> Tangent<C>
+where
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+{
+    let difference = configuration.boxminus(base);
+    if difference.iter().all(ComplexField::is_finite) {
         difference
     } else {
         base.interpolate(configuration, constant::<C::Scalar>(0.5))
-            .difference(base)
+            .boxminus(base)
     }
 }
 

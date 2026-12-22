@@ -48,18 +48,20 @@ minor version bump (0.x) may contain breaking changes.
   with optional autopilot lag) and `metrics::MissDistanceMetrics` (#19), plus closed-loop
   tests (`homing`, `formation`, Dubins in `unicycle`) and runnable examples
   (`homing_intercept`, `dubins_mission`).
-- docs/design.md decisions 28 to 31 (homing laws, Dubins paths, formation guidance, deferring
-  #53 to v0.5.0).
+- docs/design.md decisions 28 to 33 (homing laws, Dubins paths, formation guidance, user guide,
+  and building `Configuration` directly on `estimate::manifold::Manifold` for #53).
 - `vehicle::wrap_angle` is public. `orientate-examples` wrapped headings with its own copy, which
   used a plain `%` rather than the library's round-to-nearest-turn reduction, so the closed-loop
   checks were not run against the function the guidance laws use. Its copy is gone.
-- `Configuration`, the trait the core is now generic over: `difference` ($q \boxminus q_0$),
-  `retract` ($q_0 \boxplus \delta$), `is_finite`, `origin`, and the provided `is_valid` and
-  `interpolate`. Implemented for `SVector<T, N>` and `UnitQuaternion<T>` (docs/design.md,
-  decision 27).
+- `Configuration`, the trait the core is now generic over, extending `estimate::manifold::Manifold`
+  (`boxminus` $q \boxminus q_0$ and `boxplus` $q_0 \boxplus \delta$) with `is_finite`, `origin`,
+  and the provided `is_valid` and `interpolate`. Implemented for `OVector<T, D>` (covering every
+  `SVector<T, N>`), `estimate::manifold::so2::So2<T>`, and `estimate::manifold::so3::So3<T, P>`
+  (`Right` body-frame and `Left` world-frame perturbations) (docs/design.md, decisions 27 and 33,
+  #53).
 - `LinearSegment::displacement`, $q_f \boxminus q_0$.
 - Property tests for orientation waypoints, segments with body-rate limits down to subnormal
-  angles, and a sequencer over orientations.
+  angles, `So2` segments, `So3<T, Left>` world-frame segments, and a sequencer over orientations.
 
 ### Changed
 
@@ -70,12 +72,13 @@ minor version bump (0.x) may contain breaking changes.
   `Waypoint<C>`, `Setpoint<C>`, `Trajectory<C, CAP>`, `LinearSegment<C, S>`,
   `Mission<C, CAP>` and so on. For vectors write `Waypoint<Vector3<f64>>`; most code infers it.
   `ViaPoints` is implemented for `SVector` only.
-- **Breaking:** `SlerpSegment<T, S>` is `LinearSegment<UnitQuaternion<T>, S>`, and
-  `OrientationSetpoint<T>` is `Setpoint<UnitQuaternion<T>>`; its fields `orientation`,
-  `angular_velocity` and `angular_acceleration` are now `position`, `velocity` and
-  `acceleration`, also on the wire.
-- **Breaking:** with the `serde` feature, a setpoint, waypoint, trajectory or mission whose
-  quaternion is not unit length (within $\sqrt{\epsilon}$) is refused instead of normalized.
+- **Breaking:** `SlerpSegment<T, S>` is `LinearSegment<So3<T, Right>, S>` (and `So3<T, Left>` for
+  world-frame rates), and `OrientationSetpoint<T>` is `Setpoint<So3<T, Right>>`; its fields
+  `orientation`, `angular_velocity` and `angular_acceleration` are now `position`, `velocity` and
+  `acceleration`.
+- **Breaking:** with the `serde` feature, any configuration that fails `Configuration::is_valid`
+  is refused on deserialization rather than silently normalized. `So2` and `So3` come from
+  `estimate` (which does not yet provide a `serde` feature).
 - **Breaking:** the generic types derive `PartialEq` but no longer `Eq`, which a generic
   configuration can't promise.
 - Waypoints, missions and sequencers work on orientations, with acceptance radii in radians.

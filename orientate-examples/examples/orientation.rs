@@ -1,6 +1,6 @@
 //! A turn between two orientations along the shortest arc, within body-rate limits.
 //!
-//! The same `LinearSegment` as for vectors, on `UnitQuaternion`: the body turns about one fixed
+//! The same `LinearSegment` as for vectors, on `So3<f64, Right>`: the body turns about one fixed
 //! axis, so its rates keep a constant ratio. Interpolating the Euler angles between the same two
 //! orientations turns through a larger angle on the way.
 //!
@@ -10,8 +10,10 @@
 
 use std::error::Error;
 
+use estimate::manifold::Manifold;
+use estimate::manifold::so3::{Right, So3};
 use nalgebra::{Quaternion, UnitQuaternion, Vector3};
-use orientate::{Configuration, LinearSegment, Reference, Sampler};
+use orientate::{LinearSegment, Reference, Sampler};
 use orientate_examples::figure::{Color, Corner, Figure, save_panels};
 use orientate_examples::harness::{AttitudeSample, Options, require, track_attitude};
 use orientate_examples::plant::AttitudeDoubleIntegrator;
@@ -27,14 +29,15 @@ const GOAL: (f64, f64, f64) = (2.0, 0.0, 2.2);
 fn main() -> Result<(), Box<dyn Error>> {
     let options = Options::from_env()?;
     // --8<-- [start:segment]
-    let start = UnitQuaternion::from_euler_angles(START.0, START.1, START.2);
-    let goal = UnitQuaternion::from_euler_angles(GOAL.0, GOAL.1, GOAL.2);
+    let start: So3<f64, Right> =
+        So3::from_unit_quaternion(UnitQuaternion::from_euler_angles(START.0, START.1, START.2));
+    let goal: So3<f64, Right> = So3::from_unit_quaternion(UnitQuaternion::from_euler_angles(GOAL.0, GOAL.1, GOAL.2));
     let max_rate = Vector3::new(1.0, 1.0, 0.6); // rad/s about each body axis
     let max_angular_acceleration = Vector3::new(1.0, 1.0, 0.5); // rad/s²
     let segment = LinearSegment::trapezoidal(start, goal, max_rate, max_angular_acceleration)?;
 
     // The rotation vector from start to goal: its norm is the angle turned through.
-    let turn = goal.difference(&start);
+    let turn = goal.boxminus(&start);
     println!(
         "turn: {:.1} deg in {:.2} s",
         turn.norm().to_degrees(),
@@ -48,13 +51,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     // The angle turned through so far, on the segment and when interpolating Euler angles.
     let (mut slerp_travel, mut euler_travel) = (0.0, 0.0);
     let (mut slerp_trace, mut euler_trace) = (Vec::new(), Vec::new());
-    let (mut last_slerp, mut last_euler) = (start, start);
+    let (mut last_slerp, mut last_euler) = (start, *start.unit_quaternion());
     for sample in &samples {
-        let fraction = start.angle_to(&sample.setpoint.position) / turn.norm();
+        let fraction = sample.setpoint.position.boxminus(&start).norm() / turn.norm();
         let blend = |from: f64, to: f64| from + (to - from) * fraction;
         let euler =
             UnitQuaternion::from_euler_angles(blend(START.0, GOAL.0), blend(START.1, GOAL.1), blend(START.2, GOAL.2));
-        slerp_travel += last_slerp.angle_to(&sample.setpoint.position);
+        slerp_travel += sample.setpoint.position.boxminus(&last_slerp).norm();
         euler_travel += last_euler.angle_to(&euler);
         slerp_trace.push((sample.time, slerp_travel.to_degrees()));
         euler_trace.push((sample.time, euler_travel.to_degrees()));
@@ -114,7 +117,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     // -q is the same rotation as q, so it is the same move.
     let same = LinearSegment::trapezoidal(
         start,
-        UnitQuaternion::new_unchecked(Quaternion::from(-goal.coords)),
+        So3::from_unit_quaternion(UnitQuaternion::new_unchecked(Quaternion::from(
+            -goal.unit_quaternion().coords,
+        ))),
         max_rate,
         max_angular_acceleration,
     )?;

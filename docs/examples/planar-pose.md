@@ -18,23 +18,24 @@ $$
 
 ## Code
 
-A plain struct, with its heading wrapped when it is created:
+A plain struct composing `Vector2` and `estimate`'s `So2`:
 
 ```rust
 --8<-- "orientate-examples/src/pose.rs:pose"
 ```
 
-Then the [`Configuration`](../concepts/configuration.md) trait, which is the two equations above:
+Then `estimate::manifold::Manifold` and [`Configuration`](../concepts/configuration.md), which delegate to `Vector2` and `So2`:
 
 ```rust
 --8<-- "orientate-examples/src/pose.rs:configuration"
 ```
 
-That is all. `Waypoint`, `Mission`, `LinearSegment` and `Sampler` now accept a `PlanarPose`.
+That is all. `Waypoint`, `Mission`, `LinearSegment` and `Sampler` now accept a `PlanarPose` — and so do `estimate`'s filters.
 
 !!! tip "Test the round trip"
-    If `difference` and `retract` don't undo each other, everything built on them is wrong. Check
-    $q_0 \boxplus (q \boxminus q_0) = q$ for values on both sides of the wrap. `pose.rs` has that test.
+    If `boxminus` and `boxplus` don't undo each other, everything built on them is wrong. Check
+    both manifold axioms with `estimate::manifold::axioms::check` for values on both sides of the
+    wrap. `pose.rs` has that test.
 
 ## The mission
 

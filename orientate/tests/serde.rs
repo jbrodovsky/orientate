@@ -4,13 +4,53 @@
 //! and that a validated type read off a link is checked exactly as its constructor checks it.
 #![cfg(feature = "serde")]
 
-use nalgebra::{SVector, Unit, UnitQuaternion, Vector2, Vector3};
+use estimate::manifold::Manifold;
+use estimate::manifold::so3::{Right, So3};
+use nalgebra::{SVector, U3, Unit, UnitQuaternion, Vector2, Vector3};
 use orientate::vehicle::VehicleState;
 use orientate::vehicle::dubins::{DubinsWord, Pose2};
 use orientate::vehicle::formation::{FormationOffset, FormationState, LeaderState};
 use orientate::vehicle::pronav::{AccelerationSetpoint, AugmentationBase, Engagement};
-use orientate::{Mission, Setpoint, SwitchingRule, Trajectory, TrajectoryPoint, Waypoint};
+use orientate::{Configuration, Mission, Setpoint, SwitchingRule, Trajectory, TrajectoryPoint, Waypoint};
 use proptest::prelude::*;
+
+/// A serde-enabled wrapper around `UnitQuaternion<f64>` delegating manifold operations to
+/// `So3<f64, Right>`, used to verify that `Setpoint`/`Waypoint` deserialization enforces
+/// `Configuration::is_valid` on constrained configurations.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+struct WireOrientation(UnitQuaternion<f64>);
+
+impl Manifold for WireOrientation {
+    type Scalar = f64;
+    type Dim = U3;
+
+    fn boxplus(&self, delta: &Vector3<f64>) -> Self {
+        Self(
+            *So3::<f64, Right>::from_unit_quaternion(self.0)
+                .boxplus(delta)
+                .unit_quaternion(),
+        )
+    }
+
+    fn boxminus(&self, base: &Self) -> Vector3<f64> {
+        So3::<f64, Right>::from_unit_quaternion(self.0).boxminus(&So3::<f64, Right>::from_unit_quaternion(base.0))
+    }
+}
+
+impl Configuration for WireOrientation {
+    fn is_finite(&self) -> bool {
+        So3::<f64, Right>::from_unit_quaternion(self.0).is_finite()
+    }
+
+    fn origin() -> Self {
+        Self(UnitQuaternion::identity())
+    }
+
+    fn is_valid(&self) -> bool {
+        So3::<f64, Right>::from_unit_quaternion(self.0).is_valid()
+    }
+}
 
 /// Finite 3-vectors over a wide range.
 fn finite_vector() -> impl Strategy<Value = Vector3<f64>> {
@@ -133,7 +173,7 @@ fn trajectory_read_off_a_link_is_checked() {
 #[test]
 fn orientation_setpoint_round_trips_as_xyzw() {
     let setpoint = Setpoint::new(
-        UnitQuaternion::identity(),
+        WireOrientation(UnitQuaternion::identity()),
         Vector3::new(0.0, 0.0, 0.1),
         Vector3::new(0.0, -0.5, 0.0),
     );
@@ -143,7 +183,7 @@ fn orientation_setpoint_round_trips_as_xyzw() {
         r#"{"position":[0.0,0.0,0.0,1.0],"velocity":[0.0,0.0,0.1],"acceleration":[0.0,-0.5,0.0]}"#
     );
     assert_eq!(
-        serde_json::from_str::<Setpoint<UnitQuaternion<f64>>>(&json).unwrap(),
+        serde_json::from_str::<Setpoint<WireOrientation>>(&json).unwrap(),
         setpoint
     );
 }
@@ -151,7 +191,7 @@ fn orientation_setpoint_round_trips_as_xyzw() {
 #[test]
 fn orientation_read_off_a_link_must_be_unit_length() {
     let read = |orientation: &str| {
-        serde_json::from_str::<Setpoint<UnitQuaternion<f64>>>(&format!(
+        serde_json::from_str::<Setpoint<WireOrientation>>(&format!(
             r#"{{"position":{orientation},"velocity":[0.0,0.0,0.0],"acceleration":[0.0,0.0,0.0]}}"#
         ))
     };
@@ -172,12 +212,12 @@ fn orientation_read_off_a_link_must_be_unit_length() {
     }
     // Within the tolerance of a long chain of products, it is read exactly as written.
     let drifted = read("[0.0,0.0,0.0,1.000000001]").unwrap();
-    assert_eq!(drifted.position.w, 1.000_000_001);
+    assert_eq!(drifted.position.0.w, 1.000_000_001);
     assert!(read("[0.0,0.0,1.0]").is_err());
 
     let extra =
         r#"{"position":[0.0,0.0,0.0,1.0],"velocity":[0.0,0.0,0.0],"acceleration":[0.0,0.0,0.0],"jerk":[0.0,0.0,0.0]}"#;
-    let error = serde_json::from_str::<Setpoint<UnitQuaternion<f64>>>(extra).unwrap_err();
+    let error = serde_json::from_str::<Setpoint<WireOrientation>>(extra).unwrap_err();
     assert!(error.to_string().contains("unknown field `jerk`"), "{error}");
 }
 
@@ -274,10 +314,10 @@ proptest! {
         angular_velocity in finite_vector(),
         angular_acceleration in finite_vector(),
     ) {
-        let orientation = UnitQuaternion::from_axis_angle(&Unit::new_normalize(axis), angle);
+        let orientation = WireOrientation(UnitQuaternion::from_axis_angle(&Unit::new_normalize(axis), angle));
         let setpoint = Setpoint::new(orientation, angular_velocity, angular_acceleration);
         let json = serde_json::to_string(&setpoint).unwrap();
-        let read = serde_json::from_str::<Setpoint<UnitQuaternion<f64>>>(&json).unwrap();
+        let read = serde_json::from_str::<Setpoint<WireOrientation>>(&json).unwrap();
         prop_assert_eq!(read, setpoint);
     }
 

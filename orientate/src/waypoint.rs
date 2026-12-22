@@ -4,7 +4,7 @@
 //! optional speed toward it and an optional hold time once there. The configuration is whatever
 //! the caller's space is: a local NED or ENU position (`Vector3`), a planar position
 //! (`Vector2`), the joint angles of a robot arm (`Vector6`), or an orientation
-//! (`UnitQuaternion`, with $R$ in radians). Waypoints are uploaded by the
+//! ([`So3`](crate::configuration::So3), with $R$ in radians). Waypoints are uploaded by the
 //! companion computer and only ever followed onboard; they are `Copy` plain data, checked once
 //! when built.
 //!
@@ -22,10 +22,11 @@
 //! # Ok::<(), GuidanceError>(())
 //! ```
 
-use nalgebra::RealField;
+use nalgebra::allocator::Allocator;
+use nalgebra::{DefaultAllocator, RealField};
 
 use crate::GuidanceError;
-use crate::configuration::{Configuration, TangentOperations};
+use crate::configuration::Configuration;
 use crate::validate::{non_negative, positive, valid_configuration};
 
 /// A configuration to reach, with how close counts as reached.
@@ -55,14 +56,21 @@ use crate::validate::{non_negative, positive, valid_configuration};
     feature = "serde",
     serde(bound(serialize = "C: serde::Serialize, C::Scalar: serde::Serialize"))
 )]
-pub struct Waypoint<C: Configuration> {
+pub struct Waypoint<C: Configuration>
+where
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+{
     configuration: C,
     acceptance_radius: C::Scalar,
     speed: Option<C::Scalar>,
     hold_time: C::Scalar,
 }
 
-impl<C: Configuration<Scalar = T>, T: RealField + Copy> Waypoint<C> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy> Waypoint<C>
+where
+    DefaultAllocator: Allocator<C::Dim>,
+{
     /// Creates a waypoint with no speed and no hold time.
     ///
     /// # Arguments
@@ -241,7 +249,7 @@ impl<C: Configuration<Scalar = T>, T: RealField + Copy> Waypoint<C> {
     /// ```
     pub fn is_reached(&self, configuration: &C) -> Result<bool, GuidanceError> {
         valid_configuration(configuration)?;
-        let offset = configuration.difference(&self.configuration);
+        let offset = configuration.boxminus(&self.configuration);
         Ok(offset.unscale(self.acceptance_radius).norm() <= T::one())
     }
 
@@ -274,14 +282,21 @@ impl<C: Configuration<Scalar = T>, T: RealField + Copy> Waypoint<C> {
 /// # Ok::<(), GuidanceError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct WaypointBuilder<C: Configuration> {
+pub struct WaypointBuilder<C: Configuration>
+where
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+{
     configuration: C,
     acceptance_radius: C::Scalar,
     speed: Option<C::Scalar>,
     hold_time: C::Scalar,
 }
 
-impl<C: Configuration<Scalar = T>, T: RealField + Copy> WaypointBuilder<C> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy> WaypointBuilder<C>
+where
+    DefaultAllocator: Allocator<C::Dim>,
+{
     /// Sets the speed toward the waypoint.
     ///
     /// # Arguments
@@ -369,7 +384,10 @@ impl<C: Configuration<Scalar = T>, T: RealField + Copy> WaypointBuilder<C> {
 }
 
 /// Builds the waypoint, as [`WaypointBuilder::build`].
-impl<C: Configuration<Scalar = T>, T: RealField + Copy> TryFrom<WaypointBuilder<C>> for Waypoint<C> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy> TryFrom<WaypointBuilder<C>> for Waypoint<C>
+where
+    DefaultAllocator: Allocator<C::Dim>,
+{
     type Error = GuidanceError;
 
     fn try_from(builder: WaypointBuilder<C>) -> Result<Self, GuidanceError> {
@@ -385,7 +403,11 @@ impl<C: Configuration<Scalar = T>, T: RealField + Copy> TryFrom<WaypointBuilder<
 #[derive(serde::Deserialize)]
 #[serde(rename = "Waypoint", deny_unknown_fields)]
 #[serde(bound(deserialize = "C: serde::Deserialize<'de>, C::Scalar: serde::Deserialize<'de>"))]
-struct WaypointWire<C: Configuration> {
+struct WaypointWire<C: Configuration>
+where
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+{
     configuration: C,
     acceptance_radius: C::Scalar,
     // A missing `Option` field reads as `None` without `#[serde(default)]`, which would add a
@@ -406,7 +428,8 @@ fn zero_hold_time<T: RealField + Copy>() -> T {
 impl<'de, C> serde::Deserialize<'de> for Waypoint<C>
 where
     C: Configuration + serde::Deserialize<'de>,
-    C::Scalar: serde::Deserialize<'de>,
+    C::Scalar: Copy + serde::Deserialize<'de>,
+    DefaultAllocator: Allocator<C::Dim>,
 {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = WaypointWire::<C>::deserialize(deserializer)?;
@@ -425,7 +448,9 @@ where
 mod tests {
     use super::Waypoint;
     use crate::GuidanceError;
-    use nalgebra::{Quaternion, SVector, UnitQuaternion, Vector2};
+    use estimate::manifold::so2::So2;
+    use estimate::manifold::so3::{Right, So3};
+    use nalgebra::{Quaternion, SVector, UnitQuaternion, Vector2, Vector3};
 
     #[test]
     fn builder_sets_every_field() {
@@ -494,20 +519,34 @@ mod tests {
 
     #[test]
     fn orientations_are_reached_within_an_angle() {
-        let level = UnitQuaternion::identity();
+        let level: So3<f64, Right> = So3::identity();
         let waypoint = Waypoint::new(level, 0.1).unwrap();
         assert_eq!(
-            waypoint.is_reached(&UnitQuaternion::from_euler_angles(0.0, 0.0, 0.099)),
+            waypoint.is_reached(&So3::from_axis_radians(&Vector3::z_axis(), 0.099)),
             Ok(true)
         );
         assert_eq!(
-            waypoint.is_reached(&UnitQuaternion::from_euler_angles(0.0, 0.0, 0.101)),
+            waypoint.is_reached(&So3::from_axis_radians(&Vector3::z_axis(), 0.101)),
             Ok(false)
         );
-        let negated = UnitQuaternion::new_unchecked(Quaternion::from_vector(-level.coords));
+        let negated = So3::from_unit_quaternion(UnitQuaternion::new_unchecked(Quaternion::from_vector(
+            -level.unit_quaternion().coords,
+        )));
         assert_eq!(waypoint.is_reached(&negated), Ok(true));
-        let stretched = UnitQuaternion::new_unchecked(Quaternion::new(2.0, 0.0, 0.0, 0.0));
+        let stretched =
+            So3::<f64, Right>::from_unit_quaternion(UnitQuaternion::new_unchecked(Quaternion::new(2.0, 0.0, 0.0, 0.0)));
         assert_eq!(waypoint.is_reached(&stretched), Err(GuidanceError::InvalidParameter));
         assert_eq!(Waypoint::new(stretched, 0.1), Err(GuidanceError::InvalidParameter));
+
+        // Planar headings wrap across +/- pi.
+        let heading = Waypoint::new(So2::from_radians(core::f64::consts::PI - 0.05), 0.1).unwrap();
+        assert_eq!(
+            heading.is_reached(&So2::from_radians(-core::f64::consts::PI + 0.04)),
+            Ok(true)
+        );
+        assert_eq!(
+            heading.is_reached(&So2::from_radians(-core::f64::consts::PI + 0.1)),
+            Ok(false)
+        );
     }
 }

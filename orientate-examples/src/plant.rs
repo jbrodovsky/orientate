@@ -17,8 +17,10 @@
 //! # Ok::<(), GuidanceError>(())
 //! ```
 
-use nalgebra::{ComplexField, RealField, SVector, UnitQuaternion, Vector3};
-use orientate::GuidanceError;
+use estimate::manifold::Manifold;
+use estimate::manifold::so3::{Right, So3};
+use nalgebra::{ComplexField, RealField, SVector, Vector3};
+use orientate::{Configuration, GuidanceError};
 
 /// An $N$-axis double integrator, $\ddot{q} = u$, with optional per-axis saturation.
 ///
@@ -226,21 +228,22 @@ impl<T: RealField + Copy, const N: usize> DoubleIntegrator<T, N> {
 ///
 /// ```
 /// use core::f64::consts::FRAC_PI_2;
-/// use nalgebra::{UnitQuaternion, Vector3};
+/// use estimate::manifold::so3::{Right, So3};
+/// use nalgebra::Vector3;
 /// use orientate::GuidanceError;
 /// use orientate_examples::plant::AttitudeDoubleIntegrator;
 ///
 /// // Spin up about the body z axis, coast, and stop: a quarter turn in yaw.
-/// let mut plant = AttitudeDoubleIntegrator::new(UnitQuaternion::identity())?;
+/// let mut plant = AttitudeDoubleIntegrator::new(So3::identity())?;
 /// plant.step(&Vector3::new(0.0, 0.0, FRAC_PI_2), 1.0)?;
 /// plant.step(&Vector3::new(0.0, 0.0, -FRAC_PI_2), 1.0)?;
-/// assert!((plant.orientation().euler_angles().2 - FRAC_PI_2).abs() < 1e-15);
+/// assert!((plant.orientation().unit_quaternion().euler_angles().2 - FRAC_PI_2).abs() < 1e-15);
 /// assert_eq!(plant.angular_velocity(), &Vector3::zeros());
 /// # Ok::<(), GuidanceError>(())
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AttitudeDoubleIntegrator<T: RealField + Copy> {
-    orientation: UnitQuaternion<T>,
+    orientation: So3<T, Right>,
     angular_velocity: Vector3<T>,
 }
 
@@ -264,19 +267,21 @@ impl<T: RealField + Copy> AttitudeDoubleIntegrator<T> {
     /// # Examples
     ///
     /// ```
+    /// use estimate::manifold::so3::{Right, So3};
     /// use nalgebra::{UnitQuaternion, Vector3};
     /// use orientate::GuidanceError;
     /// use orientate_examples::plant::AttitudeDoubleIntegrator;
     ///
-    /// let plant = AttitudeDoubleIntegrator::new(UnitQuaternion::from_euler_angles(0.1, 0.2, 0.3))?;
+    /// let start = So3::from_unit_quaternion(UnitQuaternion::from_euler_angles(0.1, 0.2, 0.3));
+    /// let plant = AttitudeDoubleIntegrator::new(start)?;
     /// assert_eq!(plant.angular_velocity(), &Vector3::zeros());
     /// # Ok::<(), GuidanceError>(())
     /// ```
-    pub fn new(orientation: UnitQuaternion<T>) -> Result<Self, GuidanceError> {
-        if !orientation.coords.iter().all(ComplexField::is_finite) {
+    pub fn new(orientation: So3<T, Right>) -> Result<Self, GuidanceError> {
+        if !orientation.is_finite() {
             return Err(GuidanceError::NonFinite);
         }
-        if (orientation.coords.norm() - T::one()).abs() > T::default_epsilon().sqrt() {
+        if !orientation.is_valid() {
             return Err(GuidanceError::InvalidParameter);
         }
         Ok(Self {
@@ -289,13 +294,13 @@ impl<T: RealField + Copy> AttitudeDoubleIntegrator<T> {
     ///
     /// ```math
     /// \omega_{k+1} = \omega_k + u_k \Delta t, \qquad
-    /// q_{k+1} = q_k \otimes \operatorname{Exp}\left( \tfrac{1}{2}
+    /// q_{k+1} = q_k \boxplus \left( \tfrac{1}{2}
     ///   \left( \omega_k + \omega_{k+1} \right) \Delta t \right)
     /// ```
     ///
     /// The rate update is exact for a constant $u_k$, and so is the rotation when $\omega$ keeps
-    /// its direction over the step; otherwise the rotation is second-order accurate. The
-    /// quaternion is renormalized each step so rounding does not accumulate in its norm.
+    /// its direction over the step; otherwise the rotation is second-order accurate. `boxplus`
+    /// renormalizes the quaternion each step so rounding does not accumulate in its norm.
     ///
     /// # Arguments
     ///
@@ -315,16 +320,17 @@ impl<T: RealField + Copy> AttitudeDoubleIntegrator<T> {
     /// # Examples
     ///
     /// ```
-    /// use nalgebra::{UnitQuaternion, Vector3};
+    /// use estimate::manifold::so3::{Right, So3};
+    /// use nalgebra::Vector3;
     /// use orientate::GuidanceError;
     /// use orientate_examples::plant::AttitudeDoubleIntegrator;
     ///
-    /// let mut plant = AttitudeDoubleIntegrator::new(UnitQuaternion::<f64>::identity())?;
+    /// let mut plant = AttitudeDoubleIntegrator::new(So3::<f64, Right>::identity())?;
     /// assert_eq!(plant.step(&Vector3::x(), 0.0), Err(GuidanceError::InvalidParameter));
     /// plant.step(&Vector3::new(2.0, 0.0, 0.0), 0.5)?;
     /// assert_eq!(plant.angular_velocity(), &Vector3::new(1.0, 0.0, 0.0));
     /// // A quarter of a radian about x: the mean rate, 0.5 rad/s, for 0.5 s.
-    /// assert!((plant.orientation().angle() - 0.25).abs() < 1e-15);
+    /// assert!((plant.orientation().unit_quaternion().angle() - 0.25).abs() < 1e-15);
     /// # Ok::<(), GuidanceError>(())
     /// ```
     pub fn step(&mut self, angular_acceleration: &Vector3<T>, time_step: T) -> Result<(), GuidanceError> {
@@ -337,14 +343,8 @@ impl<T: RealField + Copy> AttitudeDoubleIntegrator<T> {
         let angular_velocity = self.angular_velocity + angular_acceleration * time_step;
         let half = T::one() / (T::one() + T::one());
         let turn = (self.angular_velocity + angular_velocity) * (half * time_step);
-        let orientation =
-            UnitQuaternion::new_normalize((self.orientation * UnitQuaternion::from_scaled_axis(turn)).into_inner());
-        let finite = orientation
-            .coords
-            .iter()
-            .chain(angular_velocity.iter())
-            .all(ComplexField::is_finite);
-        if !finite {
+        let orientation = self.orientation.boxplus(&turn);
+        if !(orientation.is_finite() && angular_velocity.iter().all(ComplexField::is_finite)) {
             return Err(GuidanceError::NonFinite);
         }
         self.orientation = orientation;
@@ -361,15 +361,16 @@ impl<T: RealField + Copy> AttitudeDoubleIntegrator<T> {
     /// # Examples
     ///
     /// ```
+    /// use estimate::manifold::so3::{Right, So3};
     /// use nalgebra::UnitQuaternion;
     /// use orientate::GuidanceError;
     /// use orientate_examples::plant::AttitudeDoubleIntegrator;
     ///
-    /// let start = UnitQuaternion::from_euler_angles(0.1, 0.2, 0.3);
+    /// let start = So3::from_unit_quaternion(UnitQuaternion::from_euler_angles(0.1, 0.2, 0.3));
     /// assert_eq!(AttitudeDoubleIntegrator::new(start)?.orientation(), &start);
     /// # Ok::<(), GuidanceError>(())
     /// ```
-    pub const fn orientation(&self) -> &UnitQuaternion<T> {
+    pub const fn orientation(&self) -> &So3<T, Right> {
         &self.orientation
     }
 
@@ -382,11 +383,12 @@ impl<T: RealField + Copy> AttitudeDoubleIntegrator<T> {
     /// # Examples
     ///
     /// ```
-    /// use nalgebra::{UnitQuaternion, Vector3};
+    /// use estimate::manifold::so3::{Right, So3};
+    /// use nalgebra::Vector3;
     /// use orientate::GuidanceError;
     /// use orientate_examples::plant::AttitudeDoubleIntegrator;
     ///
-    /// let plant = AttitudeDoubleIntegrator::new(UnitQuaternion::<f64>::identity())?;
+    /// let plant = AttitudeDoubleIntegrator::new(So3::<f64, Right>::identity())?;
     /// assert_eq!(plant.angular_velocity(), &Vector3::zeros());
     /// # Ok::<(), GuidanceError>(())
     /// ```
@@ -553,29 +555,38 @@ impl<T: RealField + Copy, const N: usize> DoubleIntegratorBuilder<T, N> {
 #[cfg(test)]
 mod tests {
     use super::{AttitudeDoubleIntegrator, DoubleIntegrator};
+    use estimate::manifold::Manifold;
+    use estimate::manifold::so3::{Right, So3};
     use nalgebra::{Quaternion, UnitQuaternion, Vector1, Vector3};
     use orientate::GuidanceError;
 
     #[test]
     fn attitude_spin_is_exact_about_a_fixed_axis() {
         // A constant body rate about a fixed axis integrates to Exp(ω t), step by step.
-        let start = UnitQuaternion::<f64>::from_euler_angles(0.4, -0.2, 1.0);
+        let start: So3<f64, Right> = So3::from_unit_quaternion(UnitQuaternion::from_euler_angles(0.4, -0.2, 1.0));
         let rate = Vector3::new(0.3, -0.5, 0.2);
         let mut plant = AttitudeDoubleIntegrator::new(start).unwrap();
         plant.step(&(rate / 0.01), 0.01).unwrap();
         for _ in 0..999 {
             plant.step(&Vector3::zeros(), 0.01).unwrap();
         }
-        let expected = start * UnitQuaternion::from_scaled_axis(rate * (10.0 - 0.005));
-        assert!(plant.orientation().angle_to(&expected) < 1e-12);
-        assert!((plant.orientation().coords.norm() - 1.0).abs() < 1e-15);
+        let expected = start.boxplus(&(rate * (10.0 - 0.005)));
+        assert!(
+            plant
+                .orientation()
+                .unit_quaternion()
+                .angle_to(expected.unit_quaternion())
+                < 1e-12
+        );
+        assert!((plant.orientation().unit_quaternion().coords.norm() - 1.0).abs() < 1e-15);
     }
 
     #[test]
     fn attitude_rejections_leave_the_state_unchanged() {
-        let corrupt = UnitQuaternion::new_unchecked(Quaternion::new(f64::NAN, 0.0, 0.0, 0.0));
+        let corrupt =
+            So3::from_unit_quaternion(UnitQuaternion::new_unchecked(Quaternion::new(f64::NAN, 0.0, 0.0, 0.0)));
         assert_eq!(AttitudeDoubleIntegrator::new(corrupt), Err(GuidanceError::NonFinite));
-        let mut plant = AttitudeDoubleIntegrator::new(UnitQuaternion::<f32>::identity()).unwrap();
+        let mut plant = AttitudeDoubleIntegrator::new(So3::<f32, Right>::identity()).unwrap();
         plant.step(&Vector3::new(0.1, 0.0, 0.0), 1.0).unwrap();
         let before = plant;
         let cases = [

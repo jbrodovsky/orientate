@@ -71,8 +71,9 @@ trajectories) has no coherent `no_std` home in Rust today.
 
 **Companions:** [`estimate`](https://github.com/jbrodovsky/estimate) (state estimation) and
 [`regulate`](https://github.com/jbrodovsky/regulate) (control) follow the same conventions
-(`no_std`, static dispatch, descriptive names, unchanged-on-error contracts) but share no types,
-so each crate stands alone.
+(`no_std`, static dispatch, descriptive names, unchanged-on-error contracts). `orientate`'s
+`Configuration` trait builds directly on `estimate::manifold::Manifold`, sharing its $\mathbb{R}^n$,
+$SO(2)$ and $SO(3)$ implementations so state estimates feed guidance laws directly.
 
 ## Scope and non-goals
 
@@ -100,9 +101,10 @@ Non-goals for v1, stated up front to prevent scope creep:
    `delta`, `n`, `dt`). Each guidance law's rustdoc states its equation next to the code that
    implements it.
 2. **Generic where the math is.** Configuration-space laws are written once over a small
-   `Configuration` trait (difference $q \boxminus q_0$ and retraction $q_0 \boxplus \delta$),
-   implemented for `SVector<T, N>` and `UnitQuaternion<T>`, and for any real scalar; only what
-   is genuinely vehicle-specific lives in `vehicle`.
+   `Configuration` trait extending `estimate::manifold::Manifold` ($q \boxminus q_0$ and
+   $q_0 \boxplus \delta$), implemented for `OVector<T, D>` (`SVector<T, N>`), `So2<T>`, and
+   `So3<T, P>` (`Right` body-frame or `Left` world-frame), for any real scalar; only what is
+   genuinely vehicle-specific lives in `vehicle`.
 3. **Embedded first, no heap.** The core is `no_std` and never allocates; trajectories and
    waypoint sequences live in fixed-capacity storage chosen at compile time. CI builds it for
    `thumbv7em-none-eabihf` on every PR.
@@ -185,9 +187,10 @@ With `serde`, validated types are checked as they are read, exactly as their con
 them, a quaternion that is not unit length is refused, and a `Trajectory` reads into its fixed
 capacity without allocating.
 
-**Dependencies:** [`nalgebra`](https://nalgebra.org) is the one runtime dependency and is part of
-the public API. orientate stays 0.x until nalgebra reaches 1.0 (docs/design.md, "Public
-dependencies").
+**Dependencies:** [`nalgebra`](https://nalgebra.org) and
+[`estimate`](https://github.com/jbrodovsky/estimate) (unconditionally `no_std`, for `Manifold`,
+`So2` and `So3`) are the runtime dependencies and are part of the public API. orientate stays 0.x
+until its public dependencies reach 1.0 (docs/design.md, "Public dependencies").
 
 **Enforcement:** clippy denies `unwrap`, `expect`, `panic`, unchecked indexing, lossy `as` casts
 and unchecked integer arithmetic in the core, and `unsafe` is forbidden workspace-wide.

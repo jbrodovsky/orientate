@@ -49,10 +49,11 @@
 //! # Ok::<(), GuidanceError>(())
 //! ```
 
-use nalgebra::RealField;
+use nalgebra::allocator::Allocator;
+use nalgebra::{ComplexField, DefaultAllocator, Owned, RealField};
 
 use crate::GuidanceError;
-use crate::configuration::{Configuration, TangentOperations};
+use crate::configuration::{Configuration, Tangent};
 
 /// A discrete-time guidance law: state and time step in, setpoint out.
 ///
@@ -193,24 +194,26 @@ pub trait Guidance {
 /// (meters for a position, radians for a revolute joint) per second and per second squared. A
 /// tracking controller uses `position` as its reference and the other two as feedforward.
 ///
-/// For an orientation, `Setpoint<UnitQuaternion<T>>`, the position is a unit quaternion that
-/// rotates body-frame vectors into the fixed frame, and the velocity and acceleration are the
-/// angular velocity $\omega_d$ and angular acceleration $\dot{\omega}_d$ in the body frame, as
-/// a rate gyro measures them. For the fixed frame, rotate them by the orientation:
-/// `setpoint.position * setpoint.velocity`. An attitude controller can feed forward
+/// For an orientation, `Setpoint<So3<T, Right>>`, the position is a 3-D rotation from body frame
+/// to fixed frame, and the velocity and acceleration are the angular velocity $\omega_d$ and
+/// angular acceleration $\dot{\omega}_d$ in the body frame, as a rate gyro measures them. For
+/// the fixed frame, rotate them by the orientation:
+/// `setpoint.position.unit_quaternion() * setpoint.velocity` (or use `So3<T, Left>` directly for
+/// world-frame rates). An attitude controller can feed forward
 /// $\tau = J \dot{\omega}_d + \omega_d \times J \omega_d$.
 ///
 /// Plain data with public fields: a law guarantees its setpoints are finite, and
 /// [`Setpoint::is_finite`] checks one built by hand, or one read with the `serde` feature. A
 /// finite position read with the `serde` feature must also pass
-/// [`Configuration::is_valid`]: a quaternion that is not unit length is an error rather than
-/// normalized, as a segment's constructor rejects one.
+/// [`Configuration::is_valid`]: a configuration breaking its representation constraint is an
+/// error rather than silently repaired, as a segment's constructor rejects one.
 ///
 /// # Examples
 ///
 /// ```
 /// use core::f64::consts::FRAC_PI_2;
-/// use nalgebra::{UnitQuaternion, Vector2, Vector3};
+/// use estimate::manifold::so3::{Right, So3};
+/// use nalgebra::{Vector2, Vector3};
 /// use orientate::Setpoint;
 ///
 /// let setpoint = Setpoint::new(Vector2::new(1.0, 0.0), Vector2::new(0.5, 0.0), Vector2::zeros());
@@ -218,27 +221,43 @@ pub trait Guidance {
 /// assert!(setpoint.is_finite());
 ///
 /// // Yawed 90°, turning about the body z axis at 0.1 rad/s.
-/// let orientation = UnitQuaternion::from_euler_angles(0.0, 0.0, FRAC_PI_2);
+/// let orientation: So3<f64, Right> = So3::from_axis_radians(&Vector3::z_axis(), FRAC_PI_2);
 /// let turning = Setpoint::new(orientation, Vector3::new(0.0, 0.0, 0.1), Vector3::zeros());
 /// // The body z axis is the fixed z axis here, so both frames agree.
-/// assert!((turning.position * turning.velocity - Vector3::new(0.0, 0.0, 0.1)).norm() < 1e-15);
+/// assert!((turning.position.unit_quaternion() * turning.velocity - Vector3::new(0.0, 0.0, 0.1)).norm() < 1e-15);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(bound(serialize = "C: serde::Serialize, C::Tangent: serde::Serialize"))
+    serde(bound(serialize = "C: serde::Serialize, Tangent<C>: serde::Serialize"))
 )]
-pub struct Setpoint<C: Configuration> {
+pub struct Setpoint<C: Configuration>
+where
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+{
     /// The reference configuration $q_d$.
     pub position: C,
     /// The velocity feedforward $\dot{q}_d$, a tangent vector at $q_d$.
-    pub velocity: C::Tangent,
+    pub velocity: Tangent<C>,
     /// The acceleration feedforward $\ddot{q}_d$, a tangent vector at $q_d$.
-    pub acceleration: C::Tangent,
+    pub acceleration: Tangent<C>,
 }
 
-impl<C: Configuration> Setpoint<C> {
+impl<C: Configuration> Copy for Setpoint<C>
+where
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+    Owned<C::Scalar, C::Dim>: Copy,
+{
+}
+
+impl<C: Configuration> Setpoint<C>
+where
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+{
     /// Creates a setpoint from its three components.
     ///
     /// # Arguments
@@ -260,7 +279,7 @@ impl<C: Configuration> Setpoint<C> {
     /// let setpoint = Setpoint::new(Vector1::new(1.0), Vector1::new(2.0), Vector1::new(3.0));
     /// assert_eq!(setpoint.acceleration.x, 3.0);
     /// ```
-    pub const fn new(position: C, velocity: C::Tangent, acceleration: C::Tangent) -> Self {
+    pub const fn new(position: C, velocity: Tangent<C>, acceleration: Tangent<C>) -> Self {
         Self {
             position,
             velocity,
@@ -281,16 +300,17 @@ impl<C: Configuration> Setpoint<C> {
     /// # Examples
     ///
     /// ```
-    /// use nalgebra::{UnitQuaternion, Vector2, Vector3};
+    /// use estimate::manifold::so3::{Right, So3};
+    /// use nalgebra::{Vector2, Vector3};
     /// use orientate::Setpoint;
     ///
     /// let setpoint = Setpoint::hold(Vector2::new(1.0_f32, 2.0));
     /// assert_eq!(setpoint.velocity, Vector2::zeros());
-    /// let level = Setpoint::hold(UnitQuaternion::<f64>::identity());
+    /// let level = Setpoint::hold(So3::<f64, Right>::identity());
     /// assert_eq!(level.velocity, Vector3::zeros());
     /// ```
     pub fn hold(position: C) -> Self {
-        Self::new(position, C::Tangent::zeros(), C::Tangent::zeros())
+        Self::new(position, Tangent::<C>::zeros(), Tangent::<C>::zeros())
     }
 
     /// Checks that every component is finite.
@@ -303,16 +323,24 @@ impl<C: Configuration> Setpoint<C> {
     /// # Examples
     ///
     /// ```
+    /// use estimate::manifold::so3::{Right, So3};
     /// use nalgebra::{Quaternion, UnitQuaternion, Vector1};
     /// use orientate::Setpoint;
     ///
     /// assert!(Setpoint::hold(Vector1::new(1.0)).is_finite());
     /// assert!(!Setpoint::hold(Vector1::new(f64::NAN)).is_finite());
-    /// let corrupt = UnitQuaternion::new_unchecked(Quaternion::new(f64::NAN, 0.0, 0.0, 0.0));
+    /// let corrupt = So3::<f64, Right>::from_unit_quaternion(UnitQuaternion::new_unchecked(Quaternion::new(
+    ///     f64::NAN,
+    ///     0.0,
+    ///     0.0,
+    ///     0.0,
+    /// )));
     /// assert!(!Setpoint::hold(corrupt).is_finite());
     /// ```
     pub fn is_finite(&self) -> bool {
-        self.position.is_finite() && self.velocity.is_finite() && self.acceleration.is_finite()
+        self.position.is_finite()
+            && self.velocity.iter().all(ComplexField::is_finite)
+            && self.acceleration.iter().all(ComplexField::is_finite)
     }
 }
 
@@ -322,7 +350,9 @@ impl<C: Configuration> Setpoint<C> {
 impl<'de, C> serde::Deserialize<'de> for Setpoint<C>
 where
     C: Configuration + serde::Deserialize<'de>,
-    C::Tangent: serde::Deserialize<'de>,
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+    Tangent<C>: serde::Deserialize<'de>,
 {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let fields = SetpointFields::<C>::deserialize(deserializer)?;
@@ -337,11 +367,15 @@ where
 #[cfg(feature = "serde")]
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields, rename = "Setpoint")]
-#[serde(bound(deserialize = "C: serde::Deserialize<'de>, C::Tangent: serde::Deserialize<'de>"))]
-struct SetpointFields<C: Configuration> {
+#[serde(bound(deserialize = "C: serde::Deserialize<'de>, Tangent<C>: serde::Deserialize<'de>"))]
+struct SetpointFields<C: Configuration>
+where
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+{
     position: C,
-    velocity: C::Tangent,
-    acceleration: C::Tangent,
+    velocity: Tangent<C>,
+    acceleration: Tangent<C>,
 }
 
 #[cfg(test)]

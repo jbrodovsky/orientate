@@ -31,11 +31,13 @@ turns are equally short, and either may be chosen.
 
 ## In orientate
 
-It is the same `LinearSegment`, on `UnitQuaternion<T>`, with the same constructors. In the `Setpoint`:
+It is the same `LinearSegment`, on `So3<T, Right>` (from `estimate::manifold::so3`, re-exported in
+`orientate::configuration`), with the same constructors. Use `So3<T, Left>` if your angular rates
+and limits are in the fixed world frame instead of the body frame. In the `Setpoint`:
 
 | Field | Meaning |
 |---|---|
-| `position` | the orientation, body to reference frame |
+| `position` | the orientation (`So3<T, Right>`), body to reference frame |
 | `velocity` | the body rate $\omega$, in rad/s, in body axes |
 | `acceleration` | the body angular acceleration $\dot\omega$ |
 

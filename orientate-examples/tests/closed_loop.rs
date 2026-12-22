@@ -6,6 +6,7 @@
 //! segment built within per-axis limits keeps its feedforward within them. A `Sequencer` walks a
 //! mission on top, one segment per leg.
 
+use estimate::manifold::so3::{Right, So3};
 use nalgebra::{SVector, UnitQuaternion, Vector1, Vector3};
 use orientate::time_scaling::{TimeScaling, Trapezoidal};
 use orientate::{
@@ -233,7 +234,7 @@ fn arm_joints_walk_a_mission_leg_by_leg_with_holds() {
 /// Plays a rotation back with the shared harness and returns the tracking metrics (on the
 /// attitude error angle) and the largest $|\omega_{d,j}|$ commanded per axis.
 fn turn<S: TimeScaling<Scalar = f64> + core::fmt::Debug>(
-    segment: LinearSegment<UnitQuaternion<f64>, S>,
+    segment: LinearSegment<So3<f64, Right>, S>,
     plant: &mut AttitudeDoubleIntegrator<f64>,
     time_step: f64,
     steps: u32,
@@ -254,8 +255,8 @@ fn turn<S: TimeScaling<Scalar = f64> + core::fmt::Debug>(
 
 #[test]
 fn attitude_tracks_slerp_within_body_rate_limits() {
-    let start = UnitQuaternion::from_euler_angles(0.2, -0.1, 0.5);
-    let goal = UnitQuaternion::from_euler_angles(-1.0, 0.6, 2.5);
+    let start: So3<f64, Right> = So3::from_unit_quaternion(UnitQuaternion::from_euler_angles(0.2, -0.1, 0.5));
+    let goal: So3<f64, Right> = So3::from_unit_quaternion(UnitQuaternion::from_euler_angles(-1.0, 0.6, 2.5));
     let (max_rate, max_angular_acceleration) = (Vector3::new(1.0, 1.0, 0.5), Vector3::repeat(2.0));
 
     let trapezoidal = LinearSegment::trapezoidal(start, goal, max_rate, max_angular_acceleration).unwrap();
@@ -263,14 +264,14 @@ fn attitude_tracks_slerp_within_body_rate_limits() {
     let (metrics, peak_rate) = turn(trapezoidal, &mut plant, 0.001, 8000).unwrap();
     // As in configuration space, the error is the plant's zero-order hold on the feedforward.
     assert!(metrics.max_error().unwrap() < 5e-4, "{metrics:?}");
-    assert!(plant.orientation().angle_to(&goal) < 1e-6);
+    assert!(plant.orientation().unit_quaternion().angle_to(goal.unit_quaternion()) < 1e-6);
     assert!((peak_rate.component_div(&max_rate)).max() <= 1.0 + 1e-12, "{peak_rate}");
 
     let minimum_jerk = LinearSegment::minimum_jerk(start, goal, 3.0).unwrap();
     let mut plant = AttitudeDoubleIntegrator::new(start).unwrap();
     let (metrics, _) = turn(minimum_jerk, &mut plant, 0.001, 5000).unwrap();
     assert!(metrics.max_error().unwrap() < 5e-4, "{metrics:?}");
-    assert!(plant.orientation().angle_to(&goal) < 1e-6);
+    assert!(plant.orientation().unit_quaternion().angle_to(goal.unit_quaternion()) < 1e-6);
 }
 
 #[test]

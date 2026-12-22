@@ -11,13 +11,14 @@
 //! \Delta q = q_f \boxminus q_0
 //! ```
 //!
-//! For a vector that is $q_0 + (q_f - q_0) s(t)$. For an orientation (`UnitQuaternion`) it is
-//! slerp: the body turns about the fixed axis of the shortest rotation,
-//! $\Delta q = \phi = \operatorname{Log}(q_0^{-1} \otimes q_f)$ with
-//! $\lVert \phi \rVert \le \pi$, and the velocity and acceleration are the angular velocity and
-//! acceleration in the body frame (see [`Setpoint`]). Since the body turns about $\phi$ itself,
-//! $\phi$ is the same vector in the body frame and the fixed frame throughout. If $q_f$ is on
-//! the far hemisphere from $q_0$ the segment ends at $-q_f$, the same rotation, so the
+//! For a vector that is $q_0 + (q_f - q_0) s(t)$. For an orientation
+//! ([`So3`](crate::configuration::So3)) it is slerp: the body turns about the fixed axis of the
+//! shortest rotation, $\Delta q = \phi = q_f \boxminus q_0$ with $\lVert \phi \rVert \le \pi$,
+//! and the velocity and acceleration are the angular velocity and acceleration in the body frame
+//! (for [`Right`](crate::configuration::Right)) or world frame (for
+//! [`Left`](crate::configuration::Left); see [`Setpoint`]). Since the body turns about $\phi$
+//! itself, $\phi$ is the same vector in the body frame and the fixed frame throughout. If $q_f$
+//! is on the far hemisphere from $q_0$ the segment ends at $-q_f$, the same rotation, so the
 //! quaternion stays continuous.
 //!
 //! # Per-axis limits
@@ -59,9 +60,10 @@
 //! # Ok::<(), GuidanceError>(())
 //! ```
 
-use nalgebra::RealField;
+use nalgebra::allocator::Allocator;
+use nalgebra::{ComplexField, DefaultAllocator, DimName, OVector, Owned, RealField};
 
-use crate::configuration::{Configuration, Tangent, TangentOperations};
+use crate::configuration::{Configuration, Tangent};
 use crate::reference::Reference;
 use crate::time_scaling::{MinimumJerk, TimeScaling, Trapezoidal};
 use crate::validate::{finite, positive, valid_configuration};
@@ -97,29 +99,45 @@ use crate::{GuidanceError, Setpoint};
 ///
 /// ```
 /// use core::f64::consts::FRAC_PI_2;
-/// use nalgebra::{UnitQuaternion, Vector3};
+/// use estimate::manifold::so3::{Right, So3};
+/// use nalgebra::Vector3;
 /// use orientate::{GuidanceError, LinearSegment, Reference, Setpoint};
 ///
-/// let level = UnitQuaternion::identity();
-/// let yawed = UnitQuaternion::from_euler_angles(0.0, 0.0, FRAC_PI_2);
+/// let level: So3<f64, Right> = So3::identity();
+/// let yawed: So3<f64, Right> = So3::from_axis_radians(&Vector3::z_axis(), FRAC_PI_2);
 /// let segment = LinearSegment::minimum_jerk(level, yawed, 2.0)?;
 ///
 /// let middle = segment.sample(1.0)?;
-/// assert!((middle.position.euler_angles().2 - FRAC_PI_2 / 2.0).abs() < 1e-15);
+/// assert!((middle.position.unit_quaternion().euler_angles().2 - FRAC_PI_2 / 2.0).abs() < 1e-15);
 /// // Turning about z at the minimum-jerk peak rate, 15 / 8 of the average.
 /// assert!((middle.velocity - Vector3::z() * (FRAC_PI_2 / 2.0 * 15.0 / 8.0)).norm() < 1e-15);
 /// assert_eq!(segment.sample(2.0)?, Setpoint::hold(yawed));
 /// # Ok::<(), GuidanceError>(())
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LinearSegment<C: Configuration, S> {
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinearSegment<C: Configuration, S>
+where
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+{
     start: C,
     goal: C,
-    displacement: C::Tangent,
+    displacement: Tangent<C>,
     scaling: S,
 }
 
-impl<C: Configuration<Scalar = T>, T: RealField + Copy, S: TimeScaling<Scalar = T>> LinearSegment<C, S> {
+impl<C: Configuration, S: Copy> Copy for LinearSegment<C, S>
+where
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+    Owned<C::Scalar, C::Dim>: Copy,
+{
+}
+
+impl<C: Configuration<Scalar = T>, T: RealField + Copy, S: TimeScaling<Scalar = T>> LinearSegment<C, S>
+where
+    DefaultAllocator: Allocator<C::Dim>,
+{
     /// Creates a segment that moves along any time scaling.
     ///
     /// # Arguments
@@ -220,15 +238,16 @@ impl<C: Configuration<Scalar = T>, T: RealField + Copy, S: TimeScaling<Scalar = 
     /// # Examples
     ///
     /// ```
-    /// use nalgebra::{UnitQuaternion, Vector3};
+    /// use estimate::manifold::so3::{Right, So3};
+    /// use nalgebra::Vector3;
     /// use orientate::{GuidanceError, LinearSegment};
     ///
-    /// let goal = UnitQuaternion::from_euler_angles(0.0, 0.5, 0.0);
-    /// let segment = LinearSegment::minimum_jerk(UnitQuaternion::identity(), goal, 1.0)?;
+    /// let goal: So3<f64, Right> = So3::from_axis_radians(&Vector3::y_axis(), 0.5);
+    /// let segment = LinearSegment::minimum_jerk(So3::identity(), goal, 1.0)?;
     /// assert!((segment.displacement() - Vector3::new(0.0, 0.5, 0.0)).norm() < 1e-15);
     /// # Ok::<(), GuidanceError>(())
     /// ```
-    pub const fn displacement(&self) -> &C::Tangent {
+    pub const fn displacement(&self) -> &Tangent<C> {
         &self.displacement
     }
 
@@ -254,7 +273,11 @@ impl<C: Configuration<Scalar = T>, T: RealField + Copy, S: TimeScaling<Scalar = 
     }
 }
 
-impl<C: Configuration<Scalar = T>, T: RealField + Copy> LinearSegment<C, MinimumJerk<T>> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy> LinearSegment<C, MinimumJerk<T>>
+where
+    DefaultAllocator: Allocator<C::Dim>,
+    Owned<T, C::Dim>: Copy,
+{
     /// Creates a minimum-jerk segment with a given duration.
     ///
     /// # Arguments
@@ -331,8 +354,8 @@ impl<C: Configuration<Scalar = T>, T: RealField + Copy> LinearSegment<C, Minimum
     pub fn minimum_jerk_with_limits(
         start: C,
         goal: C,
-        max_velocity: C::Tangent,
-        max_acceleration: C::Tangent,
+        max_velocity: Tangent<C>,
+        max_acceleration: Tangent<C>,
     ) -> Result<Self, GuidanceError> {
         let (max_path_rate, max_path_acceleration) =
             path_parameter_limits(&displacement(&start, &goal)?, &max_velocity, &max_acceleration)?;
@@ -344,7 +367,11 @@ impl<C: Configuration<Scalar = T>, T: RealField + Copy> LinearSegment<C, Minimum
     }
 }
 
-impl<C: Configuration<Scalar = T>, T: RealField + Copy> LinearSegment<C, Trapezoidal<T>> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy> LinearSegment<C, Trapezoidal<T>>
+where
+    DefaultAllocator: Allocator<C::Dim>,
+    Owned<T, C::Dim>: Copy,
+{
     /// Creates the fastest trapezoidal-velocity segment within per-axis limits.
     ///
     /// The limits on the path parameter come from the axis that needs longest (see the
@@ -389,8 +416,8 @@ impl<C: Configuration<Scalar = T>, T: RealField + Copy> LinearSegment<C, Trapezo
     pub fn trapezoidal(
         start: C,
         goal: C,
-        max_velocity: C::Tangent,
-        max_acceleration: C::Tangent,
+        max_velocity: Tangent<C>,
+        max_acceleration: Tangent<C>,
     ) -> Result<Self, GuidanceError> {
         let (max_path_rate, max_path_acceleration) =
             path_parameter_limits(&displacement(&start, &goal)?, &max_velocity, &max_acceleration)?;
@@ -398,7 +425,10 @@ impl<C: Configuration<Scalar = T>, T: RealField + Copy> LinearSegment<C, Trapezo
     }
 }
 
-impl<C: Configuration<Scalar = T>, T: RealField + Copy, S: TimeScaling<Scalar = T>> Reference for LinearSegment<C, S> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy, S: TimeScaling<Scalar = T>> Reference for LinearSegment<C, S>
+where
+    DefaultAllocator: Allocator<C::Dim>,
+{
     type Scalar = T;
     type Setpoint = Setpoint<C>;
 
@@ -425,11 +455,15 @@ impl<C: Configuration<Scalar = T>, T: RealField + Copy, S: TimeScaling<Scalar = 
 }
 
 /// Checks both ends and returns $\Delta q = q_f \boxminus q_0$.
-fn displacement<C: Configuration>(start: &C, goal: &C) -> Result<C::Tangent, GuidanceError> {
+fn displacement<C: Configuration>(start: &C, goal: &C) -> Result<Tangent<C>, GuidanceError>
+where
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+{
     valid_configuration(start)?;
     valid_configuration(goal)?;
-    let displacement = goal.difference(start);
-    if displacement.is_finite() {
+    let displacement = goal.boxminus(start);
+    if displacement.iter().all(ComplexField::is_finite) {
         Ok(displacement)
     } else {
         Err(GuidanceError::InvalidParameter)
@@ -445,17 +479,20 @@ fn displacement<C: Configuration>(start: &C, goal: &C) -> Result<C::Tangent, Gui
 ///
 /// $\Delta q = q_f \boxminus q_0$ is the change along the whole path: $q_f - q_0$ for a vector,
 /// the rotation vector $\phi$ for an orientation.
-fn path_parameter_limits<T: RealField + Copy, V: Tangent<T>>(
-    displacement: &V,
-    max_velocity: &V,
-    max_acceleration: &V,
-) -> Result<(T, T), GuidanceError> {
+fn path_parameter_limits<T: RealField + Copy, D: DimName>(
+    displacement: &OVector<T, D>,
+    max_velocity: &OVector<T, D>,
+    max_acceleration: &OVector<T, D>,
+) -> Result<(T, T), GuidanceError>
+where
+    DefaultAllocator: Allocator<D>,
+{
     let mut limits: Option<(T, T)> = None;
     for ((axis_displacement, axis_max_velocity), axis_max_acceleration) in displacement
-        .components()
+        .as_slice()
         .iter()
-        .zip(max_velocity.components())
-        .zip(max_acceleration.components())
+        .zip(max_velocity.as_slice())
+        .zip(max_acceleration.as_slice())
     {
         let axis_max_velocity = positive(*axis_max_velocity)?;
         let axis_max_acceleration = positive(*axis_max_acceleration)?;
@@ -690,23 +727,30 @@ mod slerp_tests {
     use crate::time_scaling::{TimeScaling, Trapezoidal};
     use crate::{Guidance, GuidanceError, Reference, Sampler, Setpoint};
     use core::f64::consts::PI;
-    use nalgebra::{Quaternion, UnitQuaternion, Vector3};
+    use estimate::manifold::Manifold;
+    use estimate::manifold::so2::So2;
+    use estimate::manifold::so3::{Left, Perturbation, Right, So3};
+    use nalgebra::{Quaternion, UnitQuaternion, Vector1, Vector3};
 
-    fn start() -> UnitQuaternion<f64> {
-        UnitQuaternion::from_euler_angles(0.3, -0.7, 2.1)
+    fn start() -> So3<f64, Right> {
+        So3::from_unit_quaternion(UnitQuaternion::from_euler_angles(0.3, -0.7, 2.1))
     }
 
-    fn goal() -> UnitQuaternion<f64> {
-        UnitQuaternion::from_euler_angles(-1.2, 0.4, -0.5)
+    fn goal() -> So3<f64, Right> {
+        So3::from_unit_quaternion(UnitQuaternion::from_euler_angles(-1.2, 0.4, -0.5))
     }
 
-    fn negated(orientation: UnitQuaternion<f64>) -> UnitQuaternion<f64> {
-        UnitQuaternion::new_unchecked(Quaternion::from_vector(-orientation.coords))
+    fn negated<P: Perturbation>(orientation: So3<f64, P>) -> So3<f64, P> {
+        So3::from_unit_quaternion(UnitQuaternion::new_unchecked(Quaternion::from_vector(
+            -orientation.unit_quaternion().coords,
+        )))
     }
 
-    /// Central differences of the orientation (in the body frame) and of the angular velocity
+    /// Central differences of the orientation (in the tangent frame) and of the angular velocity
     /// match the angular velocity and acceleration, and the quaternion never flips sign.
-    fn assert_derivatives_consistent<S: TimeScaling<Scalar = f64>>(segment: &LinearSegment<UnitQuaternion<f64>, S>) {
+    fn assert_derivatives_consistent<P: Perturbation, S: TimeScaling<Scalar = f64>>(
+        segment: &LinearSegment<So3<f64, P>, S>,
+    ) {
         let step = 1e-6;
         let mut previous = segment.sample(0.0).unwrap().position;
         for index in 1..200_u32 {
@@ -716,20 +760,28 @@ mod slerp_tests {
                 segment.sample(time).unwrap(),
                 segment.sample(time + step).unwrap(),
             );
-            let turned = (before.position.inverse() * after.position).scaled_axis() / (2.0 * step);
+            let turned = after.position.boxminus(&before.position) / (2.0 * step);
             assert!((turned - now.velocity).amax() < 1e-6, "at {time}");
             let angular_acceleration = (after.velocity - before.velocity) / (2.0 * step);
             if (after.acceleration - before.acceleration).amax() < 1e-9 {
                 assert!((angular_acceleration - now.acceleration).amax() < 1e-5, "at {time}");
             }
-            assert!(previous.coords.dot(&now.position.coords) > 0.0, "sign flip at {time}");
+            assert!(
+                previous
+                    .unit_quaternion()
+                    .coords
+                    .dot(&now.position.unit_quaternion().coords)
+                    > 0.0,
+                "sign flip at {time}"
+            );
             previous = now.position;
         }
     }
 
     #[test]
     fn rejects_quaternions_that_are_not_unit_length() {
-        let doubled = UnitQuaternion::new_unchecked(Quaternion::new(2.0, 0.0, 0.0, 0.0));
+        let doubled =
+            So3::<f64, Right>::from_unit_quaternion(UnitQuaternion::new_unchecked(Quaternion::new(2.0, 0.0, 0.0, 0.0)));
         assert_eq!(
             LinearSegment::minimum_jerk(doubled, goal(), 1.0),
             Err(GuidanceError::InvalidParameter)
@@ -739,19 +791,34 @@ mod slerp_tests {
             Err(GuidanceError::InvalidParameter)
         );
         // Drift of a few ulps, as from a chain of products, is accepted.
-        let drifted = UnitQuaternion::new_unchecked(start().into_inner() * (1.0 + 4.0 * f64::EPSILON));
+        let drifted = So3::<f64, Right>::from_unit_quaternion(UnitQuaternion::new_unchecked(
+            start().unit_quaternion().into_inner() * (1.0 + 4.0 * f64::EPSILON),
+        ));
         assert!(LinearSegment::minimum_jerk(drifted, goal(), 1.0).is_ok());
     }
 
     #[test]
     fn follows_nalgebra_slerp_and_ends_exactly() {
         let segment = LinearSegment::minimum_jerk(start(), goal(), 3.0).unwrap();
-        assert!((segment.displacement().norm() - start().angle_to(&goal())).abs() < 1e-14);
+        assert!(
+            (segment.displacement().norm() - start().unit_quaternion().angle_to(goal().unit_quaternion())).abs()
+                < 1e-14
+        );
         for index in 0..=100_u32 {
             let time = 3.0 * f64::from(index) / 100.0;
             let path_parameter = segment.scaling().sample(time).unwrap().value;
-            let expected = start().slerp(&goal(), path_parameter);
-            assert!(segment.sample(time).unwrap().position.angle_to(&expected) < 1e-14);
+            let expected = start()
+                .unit_quaternion()
+                .slerp(goal().unit_quaternion(), path_parameter);
+            assert!(
+                segment
+                    .sample(time)
+                    .unwrap()
+                    .position
+                    .unit_quaternion()
+                    .angle_to(&expected)
+                    < 1e-14
+            );
         }
         assert_eq!(segment.sample(-1.0).unwrap(), Setpoint::hold(start()));
         assert_eq!(segment.sample(0.0).unwrap(), Setpoint::hold(start()));
@@ -765,12 +832,35 @@ mod slerp_tests {
     fn rates_are_constant_in_the_body_frame_and_the_fixed_frame() {
         let segment = LinearSegment::minimum_jerk(start(), goal(), 2.0).unwrap();
         let axis = segment.displacement().normalize();
-        let fixed_axis = start() * axis;
+        let fixed_axis = start().unit_quaternion() * axis;
         for index in 1..100_u32 {
             let sample = segment.sample(2.0 * f64::from(index) / 100.0).unwrap();
             let body_rate = sample.velocity.norm();
             assert!((sample.velocity - axis * body_rate).amax() < 1e-14);
-            assert!((sample.position * sample.velocity - fixed_axis * body_rate).amax() < 1e-14);
+            assert!((sample.position.unit_quaternion() * sample.velocity - fixed_axis * body_rate).amax() < 1e-14);
+        }
+    }
+
+    #[test]
+    fn left_perturbation_uses_world_frame_rates_along_the_same_geodesic() {
+        let left_start = So3::<f64, Left>::from_unit_quaternion(*start().unit_quaternion());
+        let left_goal = So3::<f64, Left>::from_unit_quaternion(*goal().unit_quaternion());
+        let right = LinearSegment::minimum_jerk(start(), goal(), 2.0).unwrap();
+        let left = LinearSegment::minimum_jerk(left_start, left_goal, 2.0).unwrap();
+        assert_derivatives_consistent(&left);
+        for index in 0..=20_u32 {
+            let time = 2.0 * f64::from(index) / 20.0;
+            let (right_sample, left_sample) = (right.sample(time).unwrap(), left.sample(time).unwrap());
+            assert!(
+                right_sample
+                    .position
+                    .unit_quaternion()
+                    .angle_to(left_sample.position.unit_quaternion())
+                    < 1e-14
+            );
+            assert!(
+                (right_sample.position.unit_quaternion() * right_sample.velocity - left_sample.velocity).amax() < 1e-14
+            );
         }
     }
 
@@ -780,7 +870,7 @@ mod slerp_tests {
         let far = LinearSegment::minimum_jerk(start(), negated(goal()), 1.0).unwrap();
         assert_eq!(near.displacement(), far.displacement());
         // One of the two signs is on the far hemisphere, and that segment ends at its negation.
-        let (aligned, flipped) = if start().coords.dot(&goal().coords) >= 0.0 {
+        let (aligned, flipped) = if start().unit_quaternion().coords.dot(&goal().unit_quaternion().coords) >= 0.0 {
             (near, far)
         } else {
             (far, near)
@@ -796,15 +886,23 @@ mod slerp_tests {
 
     #[test]
     fn half_turns_and_tiny_turns_are_accurate() {
-        let half_turn = UnitQuaternion::from_axis_angle(&Vector3::y_axis(), PI);
-        let segment = LinearSegment::minimum_jerk(UnitQuaternion::identity(), half_turn, 1.0).unwrap();
+        let half_turn: So3<f64, Right> = So3::from_axis_radians(&Vector3::y_axis(), PI);
+        let segment = LinearSegment::minimum_jerk(So3::identity(), half_turn, 1.0).unwrap();
         assert!((segment.displacement().norm() - PI).abs() < 1e-15);
-        assert!(segment.sample(1.0).unwrap().position.angle_to(&half_turn) < 1e-15);
+        assert!(
+            segment
+                .sample(1.0)
+                .unwrap()
+                .position
+                .unit_quaternion()
+                .angle_to(half_turn.unit_quaternion())
+                < 1e-15
+        );
         assert_derivatives_consistent(&segment);
 
-        let tiny = UnitQuaternion::from_scaled_axis(Vector3::new(1e-12, -2e-12, 0.0));
-        let segment = LinearSegment::minimum_jerk(start(), start() * tiny, 1.0).unwrap();
-        let relative_error = (segment.displacement() - Vector3::new(1e-12, -2e-12, 0.0)).norm() / 2.2e-12;
+        let tiny = Vector3::new(1e-12, -2e-12, 0.0);
+        let segment = LinearSegment::minimum_jerk(start(), start().boxplus(&tiny), 1.0).unwrap();
+        let relative_error = (segment.displacement() - tiny).norm() / 2.2e-12;
         assert!(relative_error < 1e-3, "{relative_error}");
     }
 
@@ -815,7 +913,7 @@ mod slerp_tests {
             assert_eq!(segment.displacement(), &Vector3::zeros());
             for time in [0.0, 0.3, 0.5, 0.7, 1.0] {
                 let sample = segment.sample(time).unwrap();
-                assert!(sample.position.angle_to(&start()) < 1e-15);
+                assert!(sample.position.unit_quaternion().angle_to(start().unit_quaternion()) < 1e-15);
                 assert_eq!(sample.velocity, Vector3::zeros());
             }
             let limits = Vector3::repeat(1.0);
@@ -832,7 +930,12 @@ mod slerp_tests {
 
     #[test]
     fn rejects_bad_inputs() {
-        let corrupt = UnitQuaternion::new_unchecked(Quaternion::new(f64::NAN, 0.0, 0.0, 0.0));
+        let corrupt = So3::<f64, Right>::from_unit_quaternion(UnitQuaternion::new_unchecked(Quaternion::new(
+            f64::NAN,
+            0.0,
+            0.0,
+            0.0,
+        )));
         assert_eq!(
             LinearSegment::minimum_jerk(corrupt, goal(), 1.0),
             Err(GuidanceError::NonFinite)
@@ -866,7 +969,7 @@ mod slerp_tests {
     /// Samples `segment` densely and returns the largest share of each limit used, over the
     /// three body axes: $\max_j |\omega_j| / \omega_{\max,j}$ and the same for $\dot{\omega}$.
     fn limit_use<S: TimeScaling<Scalar = f64>>(
-        segment: &LinearSegment<UnitQuaternion<f64>, S>,
+        segment: &LinearSegment<So3<f64, Right>, S>,
         max_velocity: &Vector3<f64>,
         max_acceleration: &Vector3<f64>,
     ) -> (f64, f64) {
@@ -917,12 +1020,25 @@ mod slerp_tests {
     }
 
     #[test]
+    fn so2_segment_turns_across_the_wrap() {
+        let start = So2::from_radians(PI - 0.2);
+        let goal = So2::from_radians(-PI + 0.2);
+        let segment = LinearSegment::trapezoidal(start, goal, Vector1::new(0.5), Vector1::new(1.0)).unwrap();
+        assert!((segment.displacement().x - 0.4).abs() < 1e-14);
+        assert_eq!(segment.sample(0.0).unwrap(), Setpoint::hold(start));
+        assert_eq!(segment.sample(segment.duration()).unwrap(), Setpoint::hold(goal));
+        let middle = segment.sample(segment.duration() / 2.0).unwrap();
+        assert!((middle.position.radians().abs() - PI).abs() < 1e-12);
+        assert!(middle.velocity.x > 0.0);
+    }
+
+    #[test]
     fn works_in_f32() {
-        let goal = UnitQuaternion::from_scaled_axis(Vector3::new(0.0_f32, 0.0, 1.0));
-        let segment = LinearSegment::minimum_jerk(UnitQuaternion::identity(), goal, 1.0).unwrap();
-        assert!((segment.sample(0.5).unwrap().position.angle() - 0.5).abs() < 1e-6);
+        let goal: So3<f32, Right> = So3::from_rotation_vector(&Vector3::new(0.0_f32, 0.0, 1.0));
+        let segment = LinearSegment::minimum_jerk(So3::identity(), goal, 1.0).unwrap();
+        assert!((segment.sample(0.5).unwrap().position.unit_quaternion().angle() - 0.5).abs() < 1e-6);
         assert_eq!(segment.sample(1.0).unwrap(), Setpoint::hold(goal));
         let scaling = Trapezoidal::new(1.0_f32, 1.0).unwrap();
-        assert!(LinearSegment::new(UnitQuaternion::identity(), goal, scaling).is_ok());
+        assert!(LinearSegment::new(So3::identity(), goal, scaling).is_ok());
     }
 }

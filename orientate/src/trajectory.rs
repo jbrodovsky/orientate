@@ -23,9 +23,12 @@
 //! # Ok::<(), GuidanceError>(())
 //! ```
 
-use nalgebra::{RealField, SVector};
+use nalgebra::allocator::Allocator;
+use nalgebra::{DefaultAllocator, Owned, RealField, SVector};
 
 use crate::configuration::Configuration;
+#[cfg(feature = "serde")]
+use crate::configuration::Tangent;
 use crate::reference::Reference;
 use crate::storage::FixedVec;
 use crate::time_scaling::constant;
@@ -43,27 +46,42 @@ use crate::{GuidanceError, Setpoint};
 /// let point = TrajectoryPoint::new(0.5, Setpoint::hold(Vector1::new(2.0)));
 /// assert_eq!(point.time, 0.5);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
     serde(
         deny_unknown_fields,
         bound(
-            serialize = "C: serde::Serialize, C::Scalar: serde::Serialize, C::Tangent: serde::Serialize",
+            serialize = "C: serde::Serialize, C::Scalar: serde::Serialize, Tangent<C>: serde::Serialize",
             deserialize = "C: serde::Deserialize<'de>, C::Scalar: serde::Deserialize<'de>, \
-                           C::Tangent: serde::Deserialize<'de>"
+                           Tangent<C>: serde::Deserialize<'de>"
         )
     )
 )]
-pub struct TrajectoryPoint<C: Configuration> {
+pub struct TrajectoryPoint<C: Configuration>
+where
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+{
     /// The time $t_k$ of the sample, in seconds.
     pub time: C::Scalar,
     /// The setpoint $q_d(t_k)$, $\dot{q}_d(t_k)$, $\ddot{q}_d(t_k)$.
     pub setpoint: Setpoint<C>,
 }
 
-impl<C: Configuration<Scalar = T>, T: RealField + Copy> TrajectoryPoint<C> {
+impl<C: Configuration> Copy for TrajectoryPoint<C>
+where
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+    Owned<C::Scalar, C::Dim>: Copy,
+{
+}
+
+impl<C: Configuration<Scalar = T>, T: RealField + Copy> TrajectoryPoint<C>
+where
+    DefaultAllocator: Allocator<C::Dim>,
+{
     /// Creates a sample.
     ///
     /// # Arguments
@@ -117,18 +135,36 @@ impl<C: Configuration<Scalar = T>, T: RealField + Copy> TrajectoryPoint<C> {
 /// assert_eq!(trajectory.points(), &points);
 /// # Ok::<(), GuidanceError>(())
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Trajectory<C: Configuration, const CAP: usize> {
+#[derive(Debug, Clone, PartialEq)]
+pub struct Trajectory<C: Configuration, const CAP: usize>
+where
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+{
     points: FixedVec<TrajectoryPoint<C>, CAP>,
 }
 
-impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Default for Trajectory<C, CAP> {
+impl<C: Configuration, const CAP: usize> Copy for Trajectory<C, CAP>
+where
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+    Owned<C::Scalar, C::Dim>: Copy,
+{
+}
+
+impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Default for Trajectory<C, CAP>
+where
+    DefaultAllocator: Allocator<C::Dim>,
+{
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Trajectory<C, CAP> {
+impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Trajectory<C, CAP>
+where
+    DefaultAllocator: Allocator<C::Dim>,
+{
     /// Creates an empty trajectory.
     ///
     /// # Returns
@@ -181,7 +217,7 @@ impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Trajec
     pub fn from_points(points: &[TrajectoryPoint<C>]) -> Result<Self, GuidanceError> {
         let mut trajectory = Self::new();
         for point in points {
-            trajectory.push(*point)?;
+            trajectory.push(point.clone())?;
         }
         Ok(trajectory)
     }
@@ -359,8 +395,9 @@ impl<C: Configuration<Scalar = T>, T: RealField + Copy, const CAP: usize> Trajec
 impl<C, const CAP: usize> serde::Serialize for Trajectory<C, CAP>
 where
     C: Configuration + serde::Serialize,
-    C::Scalar: serde::Serialize,
-    C::Tangent: serde::Serialize,
+    C::Scalar: Copy + serde::Serialize,
+    DefaultAllocator: Allocator<C::Dim>,
+    Tangent<C>: serde::Serialize,
 {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.points().serialize(serializer)
@@ -372,8 +409,9 @@ where
 impl<'de, C, const CAP: usize> serde::Deserialize<'de> for Trajectory<C, CAP>
 where
     C: Configuration + serde::Deserialize<'de>,
-    C::Scalar: serde::Deserialize<'de>,
-    C::Tangent: serde::Deserialize<'de>,
+    C::Scalar: Copy + serde::Deserialize<'de>,
+    DefaultAllocator: Allocator<C::Dim>,
+    Tangent<C>: serde::Deserialize<'de>,
 {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         deserializer.deserialize_seq(TrajectoryVisitor(core::marker::PhantomData))
@@ -389,8 +427,9 @@ struct TrajectoryVisitor<C, const CAP: usize>(core::marker::PhantomData<C>);
 impl<'de, C, const CAP: usize> serde::de::Visitor<'de> for TrajectoryVisitor<C, CAP>
 where
     C: Configuration + serde::Deserialize<'de>,
-    C::Scalar: serde::Deserialize<'de>,
-    C::Tangent: serde::Deserialize<'de>,
+    C::Scalar: Copy + serde::Deserialize<'de>,
+    DefaultAllocator: Allocator<C::Dim>,
+    Tangent<C>: serde::Deserialize<'de>,
 {
     type Value = Trajectory<C, CAP>;
 
@@ -509,10 +548,22 @@ pub enum Interpolation {
 /// assert_eq!(via_points.sample(5.0)?, Setpoint::hold(Vector2::new(1.0, 1.0)));
 /// # Ok::<(), GuidanceError>(())
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ViaPoints<C: Configuration, const CAP: usize> {
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViaPoints<C: Configuration, const CAP: usize>
+where
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+{
     trajectory: Trajectory<C, CAP>,
     interpolation: Interpolation,
+}
+
+impl<C: Configuration, const CAP: usize> Copy for ViaPoints<C, CAP>
+where
+    C::Scalar: Copy,
+    DefaultAllocator: Allocator<C::Dim>,
+    Owned<C::Scalar, C::Dim>: Copy,
+{
 }
 
 impl<T: RealField + Copy, const N: usize, const CAP: usize> ViaPoints<SVector<T, N>, CAP> {

@@ -18,6 +18,7 @@ std = ["orientate/std", "nalgebra/std", "dep:num-traits", "dep:plotters"]
 
 [dependencies]
 orientate = { path = "../orientate", default-features = false }
+estimate = { workspace = true }
 nalgebra = { workspace = true }
 # f64 to u32 for a figure's size, without `as`.
 num-traits = { version = "0.2", default-features = false, features = ["std"], optional = true }
