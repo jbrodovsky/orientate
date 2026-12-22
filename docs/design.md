@@ -217,6 +217,45 @@ the three crates are meant to feel like one stack.
     orientate and `estimate`, re-exported from `orientate::configuration` so the move is not
     breaking. Breaking for v0.4.0. Decided by James, 2026-12-15.
 
+28. **Homing laws (#17, #18, #27).** Proportional navigation lives in `vehicle::pronav` over
+    `Engagement<T, N>` and returns `AccelerationSetpoint<T, N>`, generic over any dimension
+    $N \ge 2$ using vector forms with no 3D cross products. Closing speed is
+    $V_c = -v_r \cdot \hat{u}$ and the LOS unit-vector rate is
+    $\dot{\hat{u}} = (v_r + V_c \hat{u}) / R$, scaling as $1/R$ rather than $1/R^2$ for
+    numerical stability. `TrueProportionalNavigation` commands $N V_c \dot{\hat{u}}$;
+    `PureProportionalNavigation` commands
+    $N [(\hat{u} \cdot v_P)\dot{\hat{u}} - (\dot{\hat{u}} \cdot v_P)\hat{u}]$ (equal to
+    $N \mathbf{\Omega} \times v_P$ in 3D, strictly orthogonal to $v_P$).
+    `AugmentedProportionalNavigation` supports both bases via `AugmentationBase::{True, Pure}`
+    (defaulting to `True` in `new`), adding $\frac{N}{2} a_{T,\perp}$ projected normal to the
+    LOS (`True`) or pursuer velocity (`Pure`, avoiding a $\cos\eta$ singularity).
+    `TerminalAngleGuidance` uses closed-form energy-optimal impact-angle control guidance
+    (Ryoo, Cho and Tahk, 2005) with $t_{\text{go}} = R / V_c$ and a normalized orthogonal turn
+    guard when $\hat{u}_f \cdot \hat{u} < 0$. Zero range, non-closing targets ($V_c \le 0$), and
+    zero pursuer speed (for pure laws) return zero acceleration rather than `Err`, keeping
+    closed-loop callers running cleanly through intercept. With all placeholders implemented,
+    `GuidanceError::NotImplemented` is removed. Decided by James, 2026-12-21.
+
+29. **Dubins paths (#25).** `vehicle::dubins` solves the six canonical Shkel and Lumelsky
+    (2001) words in unit-radius coordinates using frame-neutral `Turn` terminology
+    (`PositiveStraightPositive` / `PSP`, etc., matching decision 24) with docs mapping to `L`/`R`
+    in ENU and NED. `DubinsPath` is fixed-size, `Copy`, and implements `Path<Scalar = T>` by
+    projecting onto its three bounded segments (ties breaking to the later segment), so every
+    path-following law follows Dubins paths directly without mixing speed into geometry.
+    `sample(arc_length)` returns `(Pose2<T>, curvature)`. Decided by James, 2026-12-21.
+
+30. **Formation guidance (#26).** `vehicle::formation` is a single-follower online law
+    tracking a virtual-leader offset in the leader's heading frame, with optional leader turn
+    rate $\omega_L$ contributing rigid-body tangential velocity and centripetal acceleration
+    feedforward; multi-agent topology and communications stay with the caller. Two laws share
+    this reference: `LeaderFollower` (returning `Setpoint<Vector2<T>>` with optional speed
+    limit) and `CourseLeaderFollower` (returning `CourseSetpoint<T>` for constant-speed
+    vehicles). Decided by James, 2026-12-21.
+
+31. **Shared manifold crate timing (#53).** Moving `Configuration` into a shared embedded
+    manifold crate with `estimate` is deferred to v0.5.0 so v0.4.0 ships homing, Dubins, and
+    formation without blocking on cross-repo API reconciliation. Decided by James, 2026-12-21.
+
 ## Public dependencies (#28)
 
 Policy: `nalgebra` (and the `simba` `RealField` trait it brings) is an accepted public dependency;

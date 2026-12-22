@@ -10,9 +10,17 @@ use common::{
 use core::f64::consts::{FRAC_PI_2, PI, TAU};
 use nalgebra::{Quaternion, SVector, UnitQuaternion, Vector2};
 use orientate::time_scaling::{MinimumJerk, TimeScaling, Trapezoidal};
+use orientate::vehicle::dubins::{DubinsPath, DubinsWord, Pose2};
+use orientate::vehicle::formation::{
+    CourseLeaderFollower, FormationOffset, FormationState, LeaderFollower, LeaderState,
+};
 use orientate::vehicle::path::{
     CourseRateLimiter, CourseSetpoint, IntegralLineOfSight, Line, LineOfSight, Loiter, LoiterLimit, Orbit, Path,
     PathPoint, PathState, PurePursuit, VectorField,
+};
+use orientate::vehicle::pronav::{
+    AugmentationBase, AugmentedProportionalNavigation, Engagement, PureProportionalNavigation, TerminalAngleGuidance,
+    TrueProportionalNavigation,
 };
 use orientate::vehicle::{Turn, VehicleState};
 use orientate::{
@@ -840,6 +848,130 @@ proptest! {
                     prop_assert!(!moderate, "refused {:?} at {}", position, time_step);
                 }
             }
+        }
+    }
+
+    /// All four homing laws return finite commands bounded in norm by `max_acceleration`,
+    /// reject non-finite states and non-positive time steps, and leave state unchanged on `Err`.
+    #[test]
+    fn homing_laws_stay_finite_and_bounded(
+        navigation_constant in 0.5..10.0_f64,
+        max_acceleration in 1.0..1e4_f64,
+        impact_direction in finite_vector::<3>().prop_filter("nonzero impact direction", |dir| dir.norm() > 1e-3),
+        pursuer_pos in finite_vector::<3>(),
+        pursuer_vel in finite_vector::<3>(),
+        target_pos in finite_vector::<3>(),
+        target_vel in finite_vector::<3>(),
+        target_acc in finite_vector::<3>(),
+        time_step in any_scalar(),
+    ) {
+        let engagement = Engagement::new(
+            VehicleState::new(pursuer_pos, pursuer_vel),
+            VehicleState::new(target_pos, target_vel),
+            target_acc,
+        );
+        let mut pure = PureProportionalNavigation::new(navigation_constant, max_acceleration).unwrap();
+        let mut truth = TrueProportionalNavigation::new(navigation_constant, max_acceleration).unwrap();
+        let mut apn_true = AugmentedProportionalNavigation::new(navigation_constant, max_acceleration).unwrap();
+        let mut apn_pure =
+            AugmentedProportionalNavigation::with_base(navigation_constant, max_acceleration, AugmentationBase::Pure)
+                .unwrap();
+        let mut terminal = TerminalAngleGuidance::new(impact_direction, max_acceleration).unwrap();
+
+        for result in [
+            call_checking_unchanged_on_err(&mut pure, |law| law.update(&engagement, time_step)),
+            call_checking_unchanged_on_err(&mut truth, |law| law.update(&engagement, time_step)),
+            call_checking_unchanged_on_err(&mut apn_true, |law| law.update(&engagement, time_step)),
+            call_checking_unchanged_on_err(&mut apn_pure, |law| law.update(&engagement, time_step)),
+            call_checking_unchanged_on_err(&mut terminal, |law| law.update(&engagement, time_step)),
+        ] {
+            let (outcome, unchanged) = result;
+            prop_assert!(unchanged);
+            match outcome {
+                Ok(command) => {
+                    prop_assert!(command.is_finite());
+                    prop_assert!(command.acceleration.norm() <= max_acceleration * (1.0 + LIMIT_TOLERANCE));
+                }
+                Err(error) => {
+                    prop_assert!(matches!(error, GuidanceError::NonFinite | GuidanceError::InvalidParameter));
+                }
+            }
+        }
+    }
+
+    /// Dubins paths are always at least as long as the Euclidean distance, sample finite poses,
+    /// and project any finite position to a finite unit-tangent `PathPoint`.
+    #[test]
+    fn dubins_paths_stay_finite_and_optimal(
+        start_pos in (-1e4..1e4_f64, -1e4..1e4_f64).prop_map(|(x, y)| Vector2::new(x, y)),
+        goal_pos in (-1e4..1e4_f64, -1e4..1e4_f64).prop_map(|(x, y)| Vector2::new(x, y)),
+        start_course in -PI..PI,
+        goal_course in -PI..PI,
+        radius in 0.5..1e3_f64,
+        query in (-1e4..1e4_f64, -1e4..1e4_f64).prop_map(|(x, y)| Vector2::new(x, y)),
+        fraction in 0.0..1.0_f64,
+    ) {
+        let start = Pose2::new(start_pos, start_course);
+        let goal = Pose2::new(goal_pos, goal_course);
+        let path = DubinsPath::shortest(start, goal, radius).unwrap();
+        let chord = (goal_pos - start_pos).norm();
+        prop_assert!(path.length().is_finite() && path.length() + 1e-6 >= chord);
+        let (pose, curvature) = path.sample(path.length() * fraction).unwrap();
+        prop_assert!(pose.is_finite() && curvature.is_finite());
+        prop_assert!(curvature.abs() <= (1.0 / radius) * (1.0 + LIMIT_TOLERANCE));
+        let projected = path.project(&query).unwrap();
+        prop_assert!((projected.tangent().norm() - 1.0).abs() < 1e-9);
+        prop_assert!(projected.curvature().is_finite());
+        for word in DubinsWord::ALL {
+            if let Some(candidate) = DubinsPath::with_word(start, goal, radius, word).unwrap() {
+                prop_assert!(path.length() <= candidate.length() + 1e-6);
+            }
+        }
+    }
+
+    /// Formation laws return finite setpoints, respect speed limits, and stay unchanged on error.
+    #[test]
+    fn formation_laws_keep_the_guidance_contract(
+        along in -1e3..1e3_f64,
+        across in -1e3..1e3_f64,
+        gain in 0.1..20.0_f64,
+        max_speed in 1.0..1e3_f64,
+        lookahead in 0.5..1e3_f64,
+        leader_pos in any_vector::<2>(),
+        leader_vel in any_vector::<2>(),
+        leader_heading in any_scalar(),
+        leader_turn_rate in any_scalar(),
+        follower_pos in any_vector::<2>(),
+        follower_vel in any_vector::<2>(),
+        time_step in any_scalar(),
+    ) {
+        let offset = FormationOffset::new(along, across);
+        let state = FormationState::new(
+            VehicleState::new(follower_pos, follower_vel),
+            LeaderState::new(VehicleState::new(leader_pos, leader_vel), leader_heading, leader_turn_rate),
+        );
+        let mut leader_follower = LeaderFollower::with_max_speed(offset, gain, max_speed).unwrap();
+        let (lf_result, lf_unchanged) =
+            call_checking_unchanged_on_err(&mut leader_follower, |law| law.update(&state, time_step));
+        prop_assert!(lf_unchanged);
+        match lf_result {
+            Ok(setpoint) => {
+                prop_assert!(setpoint.is_finite());
+                prop_assert!(setpoint.velocity.norm() <= max_speed * (1.0 + LIMIT_TOLERANCE));
+            }
+            Err(error) => prop_assert!(matches!(error, GuidanceError::NonFinite | GuidanceError::InvalidParameter)),
+        }
+
+        let mut course_follower = CourseLeaderFollower::new(offset, lookahead).unwrap();
+        let (cf_result, cf_unchanged) =
+            call_checking_unchanged_on_err(&mut course_follower, |law| law.update(&state, time_step));
+        prop_assert!(cf_unchanged);
+        match cf_result {
+            Ok(setpoint) => {
+                prop_assert!(setpoint.is_finite());
+                prop_assert!(setpoint.course > -PI && setpoint.course <= PI);
+            }
+            Err(error) => prop_assert!(matches!(error, GuidanceError::NonFinite | GuidanceError::InvalidParameter)),
         }
     }
 }

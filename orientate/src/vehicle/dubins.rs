@@ -6,7 +6,7 @@
 //! (Dubins, 1957; Shkel and Lumelsky, 2001).
 //!
 //! Because `orientate` carries no NED/ENU frame tag (docs/design.md, decision 24), words use
-//! the frame-neutral [`Turn`](crate::vehicle::Turn) convention: `P` is [`Turn::Positive`] and
+//! the frame-neutral [`Turn`] convention: `P` is [`Turn::Positive`] and
 //! `N` is [`Turn::Negative`], with `S` for a straight segment.
 //!
 //! | [`DubinsWord`] | Short | ENU (CCW positive) | NED (CW positive) |
