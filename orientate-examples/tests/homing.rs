@@ -3,9 +3,12 @@
 use nalgebra::{Vector2, Vector3};
 use orientate::Guidance;
 use orientate::vehicle::pronav::{
-    AccelerationSetpoint, Engagement, PureProportionalNavigation, TrueProportionalNavigation,
+    AccelerationSetpoint, AugmentationBase, AugmentedProportionalNavigation, Engagement, PureProportionalNavigation,
+    TrueProportionalNavigation,
 };
-use orientate_examples::homing::{ConstantVelocityTarget, HomingVehicle, StationaryTarget, TargetModel};
+use orientate_examples::homing::{
+    ConstantAccelerationTarget, ConstantVelocityTarget, HomingVehicle, StationaryTarget, TargetModel, WeavingTarget,
+};
 use orientate_examples::metrics::MissDistanceMetrics;
 
 /// Runs a homing simulation until range stops closing or `max_steps` elapses.
@@ -107,4 +110,52 @@ fn pure_and_true_pn_intercept_crossing_target_3d_with_saturation() {
     assert!(true_metrics.miss_distance().unwrap() < 0.5, "{true_metrics:?}");
     assert!(pure_metrics.peak_acceleration() <= max_accel + 1e-12);
     assert!(true_metrics.peak_acceleration() <= max_accel + 1e-12);
+}
+
+#[test]
+fn augmented_pn_outperforms_pn_against_maneuvering_targets() {
+    let step_maneuver = ConstantAccelerationTarget::new(
+        Vector2::new(5000.0, 0.0),
+        Vector2::new(-100.0, 0.0),
+        Vector2::new(0.0, 15.0),
+    )
+    .unwrap();
+    let max_accel = 250.0;
+    let time_constant = 0.25;
+    let time_step = 0.005;
+
+    let mut tpn = TrueProportionalNavigation::new(4.0, max_accel).unwrap();
+    let mut apn_true = AugmentedProportionalNavigation::new(4.0, max_accel).unwrap();
+    let mut apn_pure = AugmentedProportionalNavigation::with_base(4.0, max_accel, AugmentationBase::Pure).unwrap();
+
+    let mut tpn_vehicle =
+        HomingVehicle::new(Vector2::zeros(), Vector2::new(600.0, 0.0), max_accel, time_constant).unwrap();
+    let mut apn_true_vehicle = tpn_vehicle;
+    let mut apn_pure_vehicle = tpn_vehicle;
+
+    let tpn_metrics = run_homing(&mut tpn, &mut tpn_vehicle, &step_maneuver, time_step, 10_000);
+    let apn_true_metrics = run_homing(&mut apn_true, &mut apn_true_vehicle, &step_maneuver, time_step, 10_000);
+    let apn_pure_metrics = run_homing(&mut apn_pure, &mut apn_pure_vehicle, &step_maneuver, time_step, 10_000);
+
+    assert!(apn_true_metrics.miss_distance().unwrap() < 0.5, "{apn_true_metrics:?}");
+    assert!(apn_pure_metrics.miss_distance().unwrap() < 0.5, "{apn_pure_metrics:?}");
+    assert!(
+        apn_true_metrics.control_effort() < tpn_metrics.control_effort(),
+        "APN effort {} should beat TPN effort {}",
+        apn_true_metrics.control_effort(),
+        tpn_metrics.control_effort()
+    );
+
+    // Weaving target in 3D with autopilot lag.
+    let weave = WeavingTarget::new(
+        Vector3::new(4500.0, 200.0, 0.0),
+        Vector3::new(-120.0, 0.0, 0.0),
+        Vector3::new(0.0, 20.0, 12.0),
+        0.8,
+    )
+    .unwrap();
+    let mut apn_3d = AugmentedProportionalNavigation::new(4.0, max_accel).unwrap();
+    let mut vehicle_3d = HomingVehicle::new(Vector3::zeros(), Vector3::new(600.0, 0.0, 0.0), max_accel, 0.15).unwrap();
+    let weave_metrics = run_homing(&mut apn_3d, &mut vehicle_3d, &weave, time_step, 10_000);
+    assert!(weave_metrics.miss_distance().unwrap() < 1.0, "{weave_metrics:?}");
 }

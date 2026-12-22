@@ -12,7 +12,7 @@
 //! - [`TrueProportionalNavigation`]: acceleration normal to the line of sight
 //!   ([#17](https://github.com/jbrodovsky/orientate/issues/17))
 //! - [`AugmentedProportionalNavigation`]: adds the target's acceleration for a maneuvering
-//!   target (placeholder, [#18](https://github.com/jbrodovsky/orientate/issues/18))
+//!   target, over either true or pure PN ([#18](https://github.com/jbrodovsky/orientate/issues/18))
 //! - [`TerminalAngleGuidance`]: optimal guidance that also meets a terminal approach direction
 //!   (placeholder, [#27](https://github.com/jbrodovsky/orientate/issues/27))
 //!
@@ -649,15 +649,47 @@ impl<T: RealField + Copy, const N: usize> Guidance for TrueProportionalNavigatio
     fn reset(&mut self) {}
 }
 
-/// Augmented proportional navigation for a maneuvering target (placeholder).
+/// The proportional navigation law augmented by [`AugmentedProportionalNavigation`].
+///
+/// # Examples
+///
+/// ```
+/// use orientate::vehicle::pronav::AugmentationBase;
+///
+/// assert_ne!(AugmentationBase::True, AugmentationBase::Pure);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum AugmentationBase {
+    /// Augments true PN, projecting target acceleration normal to the line of sight.
+    True,
+    /// Augments pure PN, projecting target acceleration normal to the pursuer's velocity.
+    Pure,
+}
+
+/// Augmented proportional navigation for a maneuvering target.
 ///
 /// Tracked in [#18](https://github.com/jbrodovsky/orientate/issues/18).
 ///
-/// Adds a term for the target's acceleration, read from
-/// [`Engagement::target_acceleration`], to a PN command, saturated at `max_acceleration`.
+/// Adds half the navigation constant times the target's normal acceleration to either true PN
+/// ([`AugmentationBase::True`], the default) or pure PN ([`AugmentationBase::Pure`]), saturated
+/// in norm at $a_{\max}$:
 ///
-/// TODO(James): write the law and its equation, and decide whether it augments pure or true PN.
-/// Until then [`Guidance::update`] returns [`GuidanceError::NotImplemented`].
+/// ```math
+/// \begin{aligned}
+/// a_{c,\text{true}} &= \operatorname{sat}_{a_{\max}}\!\left(
+///   N V_c \dot{\hat{u}} + \tfrac{N}{2} \left( a_T - (a_T \cdot \hat{u})\,\hat{u} \right)
+/// \right), \\
+/// a_{c,\text{pure}} &= \operatorname{sat}_{a_{\max}}\!\left(
+///   a_{\text{PPN}} + \tfrac{N}{2} \left( a_T - (a_T \cdot \hat{v}_P)\,\hat{v}_P \right)
+/// \right)
+/// \end{aligned}
+/// ```
+///
+/// Both reduce identically to [`TrueProportionalNavigation`] or [`PureProportionalNavigation`]
+/// when `target_acceleration` is zero. Returns zero when range is zero, closing speed
+/// $V_c \le 0$, or (for [`AugmentationBase::Pure`]) when the pursuer is stationary. Stateless:
+/// `time_step` is checked, not used.
 ///
 /// # Examples
 ///
@@ -667,20 +699,23 @@ impl<T: RealField + Copy, const N: usize> Guidance for TrueProportionalNavigatio
 /// use orientate::vehicle::pronav::{AugmentedProportionalNavigation, Engagement};
 /// use orientate::{Guidance, GuidanceError};
 ///
-/// let still = VehicleState::new(Vector2::zeros(), Vector2::new(1.0, 0.0));
-/// let engagement = Engagement::new(still, still, Vector2::new(0.0, 30.0));
-/// let mut law = AugmentedProportionalNavigation::new(4.0, 100.0)?;
-/// assert_eq!(law.update(&engagement, 0.01), Err(GuidanceError::NotImplemented));
+/// let pursuer = VehicleState::new(Vector2::zeros(), Vector2::new(300.0, 0.0));
+/// let target = VehicleState::new(Vector2::new(5000.0, 0.0), Vector2::zeros());
+/// let engagement = Engagement::new(pursuer, target, Vector2::new(0.0, 20.0));
+/// let mut law = AugmentedProportionalNavigation::<f64, 2>::new(4.0, 100.0)?;
+/// let command = law.update(&engagement, 0.01)?;
+/// assert!((command.acceleration - Vector2::new(0.0, 40.0)).norm() < 1e-12);
 /// # Ok::<(), GuidanceError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AugmentedProportionalNavigation<T: RealField + Copy, const N: usize> {
     gains: NavigationGains<T>,
+    base: AugmentationBase,
     dimension: PhantomData<SVector<T, N>>,
 }
 
 impl<T: RealField + Copy, const N: usize> AugmentedProportionalNavigation<T, N> {
-    /// Creates an augmented PN law.
+    /// Creates an augmented PN law over [`AugmentationBase::True`].
     ///
     /// # Arguments
     ///
@@ -690,7 +725,7 @@ impl<T: RealField + Copy, const N: usize> AugmentedProportionalNavigation<T, N> 
     ///
     /// # Returns
     ///
-    /// The law.
+    /// The law, augmenting true PN.
     ///
     /// # Errors
     ///
@@ -707,10 +742,69 @@ impl<T: RealField + Copy, const N: usize> AugmentedProportionalNavigation<T, N> 
     /// assert_eq!(law, Err(GuidanceError::InvalidParameter));
     /// ```
     pub fn new(navigation_constant: T, max_acceleration: T) -> Result<Self, GuidanceError> {
+        Self::with_base(navigation_constant, max_acceleration, AugmentationBase::True)
+    }
+
+    /// Creates an augmented PN law with an explicit base law.
+    ///
+    /// # Arguments
+    ///
+    /// * `navigation_constant` - The navigation constant $N > 0$, typically 3 to 5.
+    /// * `max_acceleration` - The acceleration limit $a_{\max} > 0$, in the units of the position
+    ///   per second squared.
+    /// * `base` - Whether to augment true PN or pure PN.
+    ///
+    /// # Returns
+    ///
+    /// The law.
+    ///
+    /// # Errors
+    ///
+    /// [`GuidanceError::NonFinite`] if either numeric argument is a NaN or $\pm\infty$, and
+    /// [`GuidanceError::InvalidParameter`] if either is not $> 0$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate::GuidanceError;
+    /// use orientate::vehicle::pronav::{AugmentationBase, AugmentedProportionalNavigation};
+    ///
+    /// let law = AugmentedProportionalNavigation::<f64, 2>::with_base(4.0, 100.0, AugmentationBase::Pure)?;
+    /// assert_eq!(law.base(), AugmentationBase::Pure);
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub fn with_base(
+        navigation_constant: T,
+        max_acceleration: T,
+        base: AugmentationBase,
+    ) -> Result<Self, GuidanceError> {
         Ok(Self {
             gains: NavigationGains::new(navigation_constant, max_acceleration)?,
+            base,
             dimension: PhantomData,
         })
+    }
+
+    /// The base proportional navigation law being augmented.
+    ///
+    /// # Returns
+    ///
+    /// The [`AugmentationBase`] variant.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use orientate::GuidanceError;
+    /// use orientate::vehicle::pronav::{AugmentationBase, AugmentedProportionalNavigation};
+    ///
+    /// assert_eq!(
+    ///     AugmentedProportionalNavigation::<f64, 2>::new(4.0, 100.0)?.base(),
+    ///     AugmentationBase::True
+    /// );
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub const fn base(&self) -> AugmentationBase {
+        self.base
     }
 
     /// The navigation constant.
@@ -757,9 +851,36 @@ impl<T: RealField + Copy, const N: usize> Guidance for AugmentedProportionalNavi
     type State = Engagement<T, N>;
     type Setpoint = AccelerationSetpoint<T, N>;
 
-    // TODO(James): augmented PN (#18).
     fn update(&mut self, state: &Engagement<T, N>, time_step: T) -> Result<AccelerationSetpoint<T, N>, GuidanceError> {
-        placeholder_update(state, time_step)
+        let Some(kinematics) = engagement_kinematics(state, time_step)? else {
+            return Ok(AccelerationSetpoint::new(SVector::zeros()));
+        };
+        let half = T::one() / (T::one() + T::one());
+        let augmentation_gain = self.gains.navigation_constant * half;
+        let command = match self.base {
+            AugmentationBase::True => {
+                let base_command =
+                    true_pn_command(&kinematics, self.gains.navigation_constant, self.gains.max_acceleration)?;
+                let target_normal = state.target_acceleration
+                    - kinematics.unit_los * state.target_acceleration.dot(&kinematics.unit_los);
+                base_command + target_normal.scale(augmentation_gain)
+            }
+            AugmentationBase::Pure => {
+                let Some((unit_velocity, _)) = normalize_with_norm(&state.pursuer.velocity)? else {
+                    return Ok(AccelerationSetpoint::new(SVector::zeros()));
+                };
+                let base_command = pure_pn_command(
+                    &kinematics,
+                    &state.pursuer.velocity,
+                    self.gains.navigation_constant,
+                    self.gains.max_acceleration,
+                )?;
+                let target_normal =
+                    state.target_acceleration - unit_velocity * state.target_acceleration.dot(&unit_velocity);
+                base_command + target_normal.scale(augmentation_gain)
+            }
+        };
+        saturate_acceleration(&command, self.gains.max_acceleration)
     }
 
     fn reset(&mut self) {}
@@ -915,8 +1036,48 @@ mod tests {
 
     #[test]
     fn placeholders_check_inputs_then_report_not_implemented() {
-        assert_placeholder(&mut AugmentedProportionalNavigation::new(4.0, 50.0).unwrap());
         assert_placeholder(&mut TerminalAngleGuidance::new(Vector2::new(0.0, -1.0), 50.0).unwrap());
+    }
+
+    #[test]
+    fn augmented_pn_supports_true_and_pure_bases_and_matches_pn_when_target_does_not_maneuver() {
+        let pursuer = VehicleState::new(Vector2::zeros(), Vector2::new(300.0, 0.0));
+        let target = VehicleState::new(Vector2::new(5000.0, 500.0), Vector2::new(-100.0, 50.0));
+        let unaccelerated = Engagement::new(pursuer, target, Vector2::zeros());
+        let maneuvering = Engagement::new(pursuer, target, Vector2::new(10.0, 20.0));
+
+        let mut true_pn = TrueProportionalNavigation::<f64, 2>::new(4.0, 200.0).unwrap();
+        let mut pure_pn = PureProportionalNavigation::<f64, 2>::new(4.0, 200.0).unwrap();
+        let mut apn_true = AugmentedProportionalNavigation::<f64, 2>::new(4.0, 200.0).unwrap();
+        let mut apn_pure =
+            AugmentedProportionalNavigation::<f64, 2>::with_base(4.0, 200.0, AugmentationBase::Pure).unwrap();
+
+        assert_eq!(
+            apn_true.update(&unaccelerated, 0.01),
+            true_pn.update(&unaccelerated, 0.01)
+        );
+        assert_eq!(
+            apn_pure.update(&unaccelerated, 0.01),
+            pure_pn.update(&unaccelerated, 0.01)
+        );
+
+        let unit_los = (target.position - pursuer.position).normalize();
+        let apn_true_cmd = apn_true.update(&maneuvering, 0.01).unwrap().acceleration;
+        let apn_pure_cmd = apn_pure.update(&maneuvering, 0.01).unwrap().acceleration;
+        assert!(apn_true_cmd.dot(&unit_los).abs() < 1e-12);
+        assert!(apn_pure_cmd.dot(&pursuer.velocity.normalize()).abs() < 1e-12);
+
+        let stationary_pursuer = Engagement::new(
+            VehicleState::new(Vector2::zeros(), Vector2::zeros()),
+            target,
+            Vector2::new(0.0, 20.0),
+        );
+        assert_eq!(
+            apn_pure.update(&stationary_pursuer, 0.01).unwrap().acceleration,
+            Vector2::zeros()
+        );
+        apn_true.reset();
+        apn_pure.reset();
     }
 
     #[test]
