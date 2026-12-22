@@ -20,15 +20,15 @@ tangent space: vectors $q \in \mathbb{R}^N$, whatever their axes mean, and orien
 $SO(3)$, and returns a position with velocity and acceleration feedforward for
 a controller to track. The core is `no_std`, never allocates and never panics.
 
-!!! warning "Status: v0.3.0"
-    v0.3.0 is the latest tagged release; [crates.io](https://crates.io/crates/orientate) shows
-    the published version. This guide describes `main`, which is ahead of it: see `[Unreleased]`
-    in the [changelog](https://github.com/jbrodovsky/orientate/blob/main/CHANGELOG.md).
-    Trajectory generation in $N$ dimensions is in place (straight-line and orientation segments
-    with per-axis limits, cubic and quintic via points, a sampler, and waypoint sequencing,
-    verified on a 2-link arm sim), vehicle path following (LOS, ILOS, pure pursuit, vector
-    field, loiter, Dubins paths and leader-follower formation on a unicycle sim), and homing
-    (pure, true and augmented PN, plus terminal-angle guidance).
+!!! warning "Status: v0.4.0"
+    v0.4.0 is the latest tagged release; [crates.io](https://crates.io/crates/orientate) shows
+    the published version (see the
+    [changelog](https://github.com/jbrodovsky/orientate/blob/main/CHANGELOG.md) for what
+    changed). Trajectory generation in $N$ dimensions and on $SO(2)$/$SO(3)$ is in place
+    (straight-line and orientation segments with per-axis limits, cubic and quintic via points,
+    a sampler, and waypoint sequencing, verified on a 2-link arm sim), vehicle path following
+    (LOS, ILOS, pure pursuit, vector field, loiter, Dubins paths and leader-follower formation
+    on a unicycle sim), and homing (pure, true and augmented PN, plus terminal-angle guidance).
 
 ## What it does
 

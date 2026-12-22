@@ -1,21 +1,22 @@
 # Getting started
 
-This guide follows the `main` branch, which is ahead of the latest release and changes some of its
-types. Until the next release, use `main` to follow along:
+Add `orientate` and `nalgebra` to `Cargo.toml` (for the latest published release on
+[crates.io](https://crates.io/crates/orientate), run `cargo add orientate nalgebra`, or depend on
+the `v0.4.0` tag / `main` from GitHub):
 
 ```toml
 [dependencies]
-orientate = { git = "https://github.com/jbrodovsky/orientate" }
+orientate = "0.4"
 nalgebra = "0.35"
 ```
 
 `nalgebra` supplies the vectors and quaternions. orientate's API takes nalgebra's types, so the two
-versions have to match; it also re-exports the crate as `orientate::nalgebra`.
+versions have to match; it also re-exports the crate as `orientate::nalgebra` (and `estimate` as
+`orientate::estimate`).
 
-For the latest release, run `cargo add orientate nalgebra` and read its API on
-[docs.rs](https://docs.rs/orientate). Before 1.0 a minor release (0.x) may contain breaking
-changes, and the [changelog](https://github.com/jbrodovsky/orientate/blob/main/CHANGELOG.md) marks
-them.
+Read the API reference on [docs.rs](https://docs.rs/orientate). Before 1.0 a minor release (0.x)
+may contain breaking changes, and the
+[changelog](https://github.com/jbrodovsky/orientate/blob/main/CHANGELOG.md) marks them.
 
 ## Features
 
@@ -29,7 +30,7 @@ defaults of both crates. Leaving nalgebra's on brings `std` back, and the build 
 
 ```toml
 [dependencies]
-orientate = { git = "https://github.com/jbrodovsky/orientate", default-features = false }
+orientate = { version = "0.4", default-features = false }
 nalgebra = { version = "0.35", default-features = false }
 ```
 

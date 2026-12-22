@@ -8,6 +8,12 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-21
+
+Homing and advanced vehicle guidance, configuration-space unification on
+`estimate::manifold::Manifold`, and the complete user guide with runnable examples and bare-metal
+Cortex-M4F firmware.
+
 ### Documentation
 
 - The user guide has a page for each guidance law (configuration-space, path-following, Dubins
@@ -200,7 +206,8 @@ Published to crates.io and tagged on GitHub.
 - Community files: CONTRIBUTING, CITATION, CODE_OF_CONDUCT, SECURITY, and issue and pull
   request templates.
 
-[Unreleased]: https://github.com/jbrodovsky/orientate/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/jbrodovsky/orientate/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/jbrodovsky/orientate/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/jbrodovsky/orientate/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jbrodovsky/orientate/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jbrodovsky/orientate/releases/tag/v0.1.0
