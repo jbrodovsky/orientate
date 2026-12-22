@@ -168,8 +168,8 @@ To see a joint-space move on the planar arm, with its tracking error and joint-l
 
 Without `std`, float math comes from `libm`, always on. There is deliberately no `alloc` feature.
 With `serde`, validated types are checked as they are read, exactly as their constructors check
-them, an orientation is normalized, and a `Trajectory` reads into its fixed capacity without
-allocating.
+them, a quaternion that is not unit length is refused, and a `Trajectory` reads into its fixed
+capacity without allocating.
 
 **Dependencies:** [`nalgebra`](https://nalgebra.org) is the one runtime dependency and is part of
 the public API. orientate stays 0.x until nalgebra reaches 1.0 (docs/design.md, "Public
