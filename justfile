@@ -12,7 +12,7 @@ default:
     @just --list
 
 # Every CI job, in order.
-ci: fmt clippy test examples coverage rustdoc doc-lint user-guide bare-metal
+ci: fmt clippy test examples coverage rustdoc doc-lint user-guide bare-metal qemu
 
 # rustfmt: check formatting.
 fmt:
@@ -67,15 +67,31 @@ doc-lint:
 user-guide:
     uvx --with-requirements docs/requirements.txt mkdocs build --strict
 
-# Not a CI job. Rebuilds on every change to docs/ or mkdocs.yml; `just serve localhost:8001` picks
-# another address.
+# Not a CI job. Rebuilds on every change to docs/, mkdocs.yml or the code the pages quote;
+# `just serve localhost:8001` picks another address.
 #
 # Serve the user guide at http://localhost:8000 with live reload.
 serve address="localhost:8000":
-    uvx --with-requirements docs/requirements.txt mkdocs serve --strict --dev-addr {{address}}
+    uvx --with-requirements docs/requirements.txt mkdocs serve --strict --dev-addr {{address}} --watch orientate --watch orientate-examples
+
+# Redraw every figure of the user guide (not a CI job). Commit what changes.
+figures:
+    for file in orientate-examples/examples/*.rs; do cargo run -p orientate-examples --example "$(basename "$file" .rs)" -- --figure || exit 1; done
 
 # bare metal (thumbv7em-none-eabihf): any std use in the core, or in serde through it, fails
-# to link.
+# to link. Then the patrol firmware: clippy for the target (the workspace clippy only sees its host
+# build), build and footprint.
 bare-metal:
     cargo build -p orientate --no-default-features --target thumbv7em-none-eabihf
     cargo build -p orientate --no-default-features --features serde --target thumbv7em-none-eabihf
+    cargo clippy -p orientate-patrol-firmware --target thumbv7em-none-eabihf
+    cargo build --profile firmware -p orientate-patrol-firmware --target thumbv7em-none-eabihf
+    size -A target/thumbv7em-none-eabihf/firmware/orientate-patrol-firmware
+
+# The patrol firmware under QEMU (Cortex-M4F, `-icount` so its report counts instructions), compared
+# with the same code on the host. Needs `qemu-system-arm`.
+qemu:
+    cargo build --profile firmware -p orientate-patrol-firmware --target thumbv7em-none-eabihf
+    timeout 300 qemu-system-arm -machine mps2-an386 -nographic -semihosting-config enable=on,target=native -icount shift=0 -kernel target/thumbv7em-none-eabihf/firmware/orientate-patrol-firmware > target/patrol-qemu.txt
+    cargo run --release -p orientate-patrol-firmware -- --compare target/patrol-qemu.txt
+    grep -v '^row ' target/patrol-qemu.txt

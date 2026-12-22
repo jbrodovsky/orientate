@@ -153,13 +153,25 @@ pub trait Guidance {
 
 ```
 orientate/           core: Guidance, Setpoint, Waypoint, Trajectory, GuidanceError; vehicle laws (no_std, no heap)
-orientate-examples/  worked examples and their simulated data: plants, a 2-link arm, a unicycle, metrics (unpublished)
+orientate-examples/  worked examples, the plants they move, metrics and figures; firmware/ runs one on a Cortex-M4F (unpublished)
 xtask/               repository tooling (`cargo xtask doc-lint`)
 docs/                user guide (MkDocs); docs/design.md records design decisions
 ```
 
-To see a joint-space move on the planar arm, with its tracking error and joint-limit checks, run
-`cargo run -p orientate-examples --example two_link_arm`.
+### Examples
+
+The [user guide](https://jbrodovsky.github.io/orientate/) has a page for each guidance law, with its theory, a runnable
+example and a plot, and longer examples that close the loop:
+
+| Example | Shows |
+|---|---|
+| `two_link_arm` | joint-space moves within limits; stopping at waypoints against passing through |
+| `patrol` | a mission with a loiter in gusting wind, flown by four path-following laws |
+| `attitude_slew` | pointing a rigid body at a list of targets, within body-rate limits |
+| `planar_pose` | a configuration space of your own |
+| `orientate-examples/firmware` | the patrol's guidance on a Cortex-M4F, in `f32`, under QEMU |
+
+Run one with `cargo run -p orientate-examples --example patrol`. Add `-- --figure` to redraw its plots.
 
 ## Feature flags
 
@@ -209,7 +221,7 @@ Every guidance law merges only with evidence that it does what its equation says
 
 ```
 orientate/           core crate (no_std, no heap): contracts, guidance laws, GuidanceError
-orientate-examples/  worked examples and the simulators that generate their data (unpublished)
+orientate-examples/  worked examples, the simulators that generate their data, and firmware (unpublished)
 xtask/               repository tooling (`cargo xtask doc-lint`)
 docs/                user guide (MkDocs); docs/design.md records design decisions
 mkdocs.yml           docs site config

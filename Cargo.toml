@@ -1,5 +1,5 @@
 [workspace]
-members = ["orientate", "orientate-examples", "xtask"]
+members = ["orientate", "orientate-examples", "orientate-examples/firmware", "xtask"]
 resolver = "3"
 
 [workspace.package]
@@ -128,3 +128,12 @@ unused_workspace_dependencies = "deny"
 
 [profile.test]
 opt-level = 2
+
+# The patrol firmware (`--profile firmware`, see orientate-examples/firmware): optimized for size, as
+# microcontroller builds usually are. Fat LTO and one codegen unit let the linker drop what the
+# binary does not reach.
+[profile.firmware]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1

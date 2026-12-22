@@ -10,6 +10,14 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Documentation
 
+- The user guide has a page for each guidance law, with its theory, a runnable example and a plot;
+  pages on concepts and getting started; and longer examples: a two-link arm, a vehicle patrol, an
+  attitude slew, a configuration space of your own, and firmware. Every snippet and figure comes
+  from code that CI runs (docs/design.md, decision 28).
+- `orientate-examples` gains those examples, a figure writer, shared closed-loop runners, and a
+  `no_std` build. `orientate-examples/firmware` flies the patrol on an emulated Cortex-M4F, and CI
+  compares it with the host.
+- The user guide is wide enough for 120-column code, as on estimate's site.
 - Brand pass: a logo, a README banner (light and dark) with badges, and a user guide restyled in
   the crate's accent colour, in a look shared with its companion crates.
 - The README and the user guide say which version they describe (`main`, ahead of the latest

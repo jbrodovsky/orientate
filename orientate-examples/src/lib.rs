@@ -2,14 +2,21 @@
 //!
 //! The runnable examples live in `examples/` (`cargo run -p orientate-examples --example <name>`).
 //! The modules below are their simulated-data generators: plants and metrics that every guidance
-//! law is verified against in closed loop. The crate needs `std` and never ships, so simulation
-//! dependencies stay out of the core crate's tree.
+//! law is verified against in closed loop. The crate never ships, so simulation and plotting
+//! dependencies stay out of the core crate's tree. Its default `std` feature covers [`harness`],
+//! [`figure`] and [`metrics`]; without it the crate is `no_std`, which is what the firmware in
+//! `orientate-examples/firmware` compiles.
 //!
 //! - [`plant`]: an $N$-axis double integrator, the baseline plant for configuration-space laws,
 //!   and its rotational counterpart on $SO(3)$ for orientation laws
 //! - [`arm`]: a planar 2-link arm, a joint-space plant with forward kinematics
 //! - [`vehicle`]: a kinematic unicycle, a heading autopilot, and steady or gusting wind and
 //!   current
+//! - [`legs`]: a mission flown as one limited segment per leg, in any configuration space
+//! - [`patrol`]: a vehicle's mission guidance, shared by the desktop example and the firmware
+//! - [`pose`]: a planar pose, a configuration space of the crate's own
+//! - [`harness`]: closed-loop runs and command-line options shared by every example
+//! - [`figure`]: the SVG figures of the user guide, written with `--figure`
 //! - [`homing`]: target motion models and a point-mass interceptor with optional autopilot lag
 //! - [`metrics`]: tracking-error, limit-violation, cross-track, time-to-waypoint and miss-distance
 //!   metrics
@@ -41,10 +48,20 @@
 //! # Ok::<(), GuidanceError>(())
 //! ```
 
+#![cfg_attr(not(feature = "std"), no_std)]
+
 pub mod arm;
+#[cfg(feature = "std")]
+pub mod figure;
+#[cfg(feature = "std")]
+pub mod harness;
 pub mod homing;
+pub mod legs;
+#[cfg(feature = "std")]
 pub mod metrics;
+pub mod patrol;
 pub mod plant;
+pub mod pose;
 pub mod vehicle;
 
 /// Re-export of the core guidance crate that the simulator drives.

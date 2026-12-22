@@ -15,6 +15,7 @@ use orientate::vehicle::path::{
 };
 use orientate::vehicle::{Turn, wrap_angle};
 use orientate::{Guidance, GuidanceError, Mission, Progress, Sequencer, SwitchingRule, Waypoint};
+use orientate_examples::harness;
 use orientate_examples::metrics::{CrossTrackMetrics, WaypointTimes};
 use orientate_examples::vehicle::{ConstantDrift, Drift, GustingDrift, HeadingAutopilot, Unicycle};
 
@@ -29,8 +30,7 @@ fn vehicle_at(position: Vector2<f64>, heading: f64) -> Result<Unicycle<f64>, Gui
     Unicycle::new(position, heading, SPEED, 1.0)
 }
 
-/// Flies a law along a path for `steps` steps of [`TIME_STEP`] from time zero, and returns the
-/// cross-track error at every step as `(time, error)`, before the step.
+/// Follows a path with the shared harness, and returns `(time, cross-track error)` at every step.
 fn follow<G, P, D>(
     law: &mut G,
     path: &P,
@@ -43,18 +43,11 @@ where
     P: Path<Scalar = f64>,
     D: Drift<Scalar = f64>,
 {
-    let autopilot = HeadingAutopilot::new(10.0)?;
-    let mut trace = Vec::new();
-    for step in 0..steps {
-        let time = f64::from(step) * TIME_STEP;
-        let drift_velocity = drift.velocity(time)?;
-        let state = PathState::new(&vehicle.vehicle_state(&drift_velocity), path)?;
-        trace.push((time, state.cross_track_error()));
-        let setpoint = law.update(&state, TIME_STEP)?;
-        let turn_rate = autopilot.turn_rate(&setpoint, vehicle.heading())?;
-        vehicle.step(turn_rate, &drift_velocity, TIME_STEP)?;
-    }
-    Ok(trace)
+    let samples = harness::follow(law, path, drift, vehicle, TIME_STEP, steps)?;
+    Ok(samples
+        .iter()
+        .map(|sample| (sample.time, sample.cross_track_error))
+        .collect())
 }
 
 /// The largest $|e|$ in a trace from `from` seconds on.
