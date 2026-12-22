@@ -20,27 +20,25 @@
 Guidance in Rust, written the way the math is written: waypoints, trajectories and guidance laws
 that don't care what the state is.
 
-> **Status:** v0.3.0 is the latest tagged release; the crates.io badge above shows the published
-> version. This README describes `main`, which is ahead of it: see `[Unreleased]` in the
-> [changelog](CHANGELOG.md) for what changed, some of it breaking. The core builds for desktop
-> and bare-metal targets and generates trajectories in $N$ dimensions: straight-line and
-> orientation (slerp) segments with per-axis limits, cubic and quintic via points, the sampler
-> that plays them back, and waypoint sequencing, verified on a 2-link arm sim. Vehicles follow
-> lines and orbits by LOS, ILOS, pure pursuit or vector field, loiter for a time or a number
-> of turns, follow shortest Dubins paths, and track a leader in formation, verified on a unicycle
-> sim with wind and current. Homing laws (pure, true and augmented PN, plus energy-optimal
-> terminal-angle guidance) are verified in 2D and 3D against maneuvering targets. See the
-> [roadmap](#roadmap).
+> **Status:** v0.4.0 is the latest tagged release; the crates.io badge above shows the published
+> version. The core builds for desktop and bare-metal targets and generates trajectories in $N$
+> dimensions and on $SO(2)$/$SO(3)$: straight-line and orientation segments with per-axis limits,
+> cubic and quintic via points, the sampler that plays them back, and waypoint sequencing,
+> verified on a 2-link arm sim. Vehicles follow lines and orbits by LOS, ILOS, pure pursuit or
+> vector field, loiter for a time or a number of turns, follow shortest Dubins paths, and track a
+> leader in formation, verified on a unicycle sim with wind and current. Homing laws (pure, true
+> and augmented PN, plus energy-optimal terminal-angle guidance) are verified in 2D and 3D against
+> maneuvering targets. See the [roadmap](#roadmap).
 
 ## Install
 
-The latest release, from crates.io, with `nalgebra` for the vectors in its API:
+The latest published release, from crates.io, with `nalgebra` for the vectors in its API:
 
 ```bash
 cargo add orientate nalgebra
 ```
 
-`main`, as this README describes it, until its changes are released:
+Or from `main` on GitHub:
 
 ```bash
 cargo add orientate --git https://github.com/jbrodovsky/orientate
