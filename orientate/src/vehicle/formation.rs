@@ -575,6 +575,13 @@ impl<T: RealField + Copy> Guidance for LeaderFollower<T> {
 /// \dot{\chi}_d = \omega_L - \frac{\Delta\,\dot{e}}{e^2 + \Delta^2}
 /// ```
 ///
+/// The lane normal turns with the leader, so the error rate has a rotating-frame term:
+///
+/// ```math
+/// \dot{e} = (v_F - v_{\text{ref}}) \cdot \hat{n}_{\text{ref}}
+///   - \omega_L \, (p_F - p_{\text{ref}}) \cdot \hat{t}_{\text{ref}}
+/// ```
+///
 /// When the virtual leader is stationary ($v_{\text{ref}} = 0$), steers directly toward
 /// $p_{\text{ref}}$ with zero course rate. Stateless: `time_step` is checked, not used.
 ///
@@ -731,7 +738,12 @@ impl<T: RealField + Copy> Guidance for CourseLeaderFollower<T> {
         }
         let normal = Vector2::new(-reference.course.sin(), reference.course.cos());
         let cross_track_error = finite((state.follower.position - reference.position).dot(&normal))?;
-        let cross_track_rate = finite((state.follower.velocity - reference.velocity).dot(&normal))?;
+        // The normal turns with the leader, so e' = (v - v_ref) . n - w (p - p_ref) . t.
+        let tangent = Vector2::new(normal.y, -normal.x);
+        let along_track_error = finite((state.follower.position - reference.position).dot(&tangent))?;
+        let cross_track_rate = finite(
+            (state.follower.velocity - reference.velocity).dot(&normal) - reference.turn_rate * along_track_error,
+        )?;
         let ratio = cross_track_error / self.lookahead;
         let course = reference.course - ratio.atan();
         let course_rate = reference.turn_rate - cross_track_rate / self.lookahead / (T::one() + ratio * ratio);

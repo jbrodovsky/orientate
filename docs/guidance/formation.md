@@ -35,6 +35,13 @@ $$
 \dot\chi_d = \omega_{\text{ref}} - \frac{\dot e / \Delta_{\text{los}}}{1 + (e / \Delta_{\text{los}})^2}.
 $$
 
+The lane normal turns with the leader, so the error rate has a rotating-frame term:
+
+$$
+\dot e = (v - v_{\text{ref}}) \cdot \hat n_{\text{ref}}
+  - \omega_{\text{ref}} \, (p - p_{\text{ref}}) \cdot \hat t_{\text{ref}}.
+$$
+
 Because a constant-speed vehicle only steers its course, `CourseLeaderFollower` zeroes the
 cross-track distance to the slot's lane; along-track spacing during turns requires a separate speed
 controller if the outer and inner lanes travel at different arc speeds.
