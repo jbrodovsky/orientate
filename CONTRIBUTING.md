@@ -34,6 +34,8 @@ For security vulnerabilities, follow [SECURITY.md](SECURITY.md) and don't open a
   it at <http://localhost:8000> with `just serve`.
 - **[cargo-tarpaulin](https://github.com/xd009642/tarpaulin)** measures coverage
   (`just coverage`): `cargo install cargo-tarpaulin`.
+- **[cargo-deny](https://github.com/EmbarkStudios/cargo-deny)** checks dependency licenses and
+  advisories (`just deny`, `just audit`): `cargo install cargo-deny`.
 - **qemu-system-arm** runs the patrol firmware (`just qemu`), and binutils' `size` measures it
   (`just bare-metal`). On Debian and Ubuntu: `sudo apt install qemu-system-arm binutils`.
 
@@ -50,6 +52,7 @@ just ci
 | Recipe       | Checks                                                                 |
 | ------------ | ---------------------------------------------------------------------- |
 | `fmt`        | `rustfmt` formatting (fix with `just fmt-fix`)                         |
+| `deny`       | cargo-deny: no copyleft licenses, crates.io sources only ([`deny.toml`](deny.toml)) |
 | `clippy`     | clippy across the feature matrix: default and `no_std`           |
 | `test`       | unit tests, property tests and doctests                                |
 | `examples`   | every worked example runs, and the claims it checks hold               |
