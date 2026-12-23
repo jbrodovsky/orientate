@@ -63,3 +63,23 @@ fn huge_inputs_saturate_instead_of_failing() {
     let mut pure = PureProportionalNavigation::<f64, 2>::new(3.0, 100.0).unwrap();
     assert!(pure.update(&state, 0.01).is_ok());
 }
+
+#[test]
+fn a_head_on_course_keeps_the_target_acceleration_when_the_gains_overflow() {
+    let state = engagement(
+        [Vector::zeros(), Vector::new(1e308, 0.0)],
+        [Vector::new(1000.0, 0.0), Vector::zeros()],
+        Vector::new(0.0, 50.0),
+    );
+    for base in [AugmentationBase::True, AugmentationBase::Pure] {
+        let mut law = AugmentedProportionalNavigation::<f64, 2>::with_base(4.0, 100.0, base).unwrap();
+        assert_full_left(law.update(&state, 0.01).unwrap().acceleration);
+    }
+    let state = engagement(
+        [Vector::zeros(), Vector::new(1e308, 0.0)],
+        [Vector::new(1.0, 0.0), Vector::zeros()],
+        Vector::new(0.0, 50.0),
+    );
+    let mut law = TerminalAngleGuidance::<f64, 2>::new(Vector::new(1.0, 0.0), 100.0).unwrap();
+    assert_full_left(law.update(&state, 0.01).unwrap().acceleration);
+}

@@ -324,7 +324,8 @@ fn pure_pn_command<T: RealField + Copy, const N: usize>(
     pursuer_velocity: &SVector<T, N>,
     navigation_constant: T,
 ) -> Option<SVector<T, N>> {
-    if pursuer_velocity.amax() == T::zero() {
+    // Without the second test an overflowing factor would meet the zero rate and give NaN.
+    if pursuer_velocity.amax() == T::zero() || kinematics.los_normal_velocity.amax() == T::zero() {
         return Some(SVector::zeros());
     }
     // Near zero range `los_rate` overflows, and so does everything built on it.
@@ -350,6 +351,10 @@ fn true_pn_command<T: RealField + Copy, const N: usize>(
     kinematics: &EngagementKinematics<T, N>,
     navigation_constant: T,
 ) -> Option<SVector<T, N>> {
+    // On a collision course the command is zero, even if the gain below overflows.
+    if kinematics.los_normal_velocity.amax() == T::zero() {
+        return Some(SVector::zeros());
+    }
     finite_or_none(
         kinematics
             .los_rate
@@ -1101,9 +1106,15 @@ impl<T: RealField + Copy, const N: usize> Guidance for TerminalAngleGuidance<T, 
         let command = if time_to_go.is_finite() {
             // The direction the command tends to as the closing speed over range grows.
             let fallback = || {
+                // Both terms are shrunk so that their sum cannot overflow.
                 let quarter = T::one() / four;
-                let direction = kinematics.los_normal_velocity + bias_velocity.scale(two * quarter);
-                saturate_direction(&direction, self.max_acceleration)
+                let direction = kinematics.los_normal_velocity.scale(two * quarter) + bias_velocity.scale(quarter);
+                if direction.amax() == T::zero() {
+                    let zero = SVector::zeros();
+                    augment(zero, &target_accel_normal, three, self.max_acceleration)
+                } else {
+                    saturate_direction(&direction, self.max_acceleration)
+                }
             };
             match pn_term {
                 Some(pn_term) if time_to_go > T::zero() => {
