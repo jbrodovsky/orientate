@@ -20,8 +20,8 @@ minor version bump (0.x) may contain breaking changes.
 - `MinimumJerk::sample` returns finite accelerations at the shortest accepted durations (#81).
 - `DubinsPath` rejects non-finite segments and handles very large and very small problems (#82).
 - `Loiter` counts turns on very small orbits (#83).
-- Extreme inputs no longer bias or fail `CourseRateLimiter`, `IntegralLineOfSight`, `PurePursuit`
-  or `LeaderFollower` (#84).
+- Extreme inputs no longer bias or fail `CourseRateLimiter`, `IntegralLineOfSight`, `PurePursuit`,
+  `LeaderFollower` or `CourseLeaderFollower` (#84).
 
 ## [0.4.1] - 2026-12-22
 
