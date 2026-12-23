@@ -1003,7 +1003,7 @@ impl<T: RealField + Copy> CanonicalProblem<T> {
                     return None;
                 }
                 let p = mod_two_pi(T::two_pi() - tmp.acos());
-                let t = turn_angle(-self.alpha - self.heading_angle(ca - cb, d + sa - sb) + p / two);
+                let t = turn_angle(-self.alpha + self.heading_angle(cb - ca, d + sa - sb) + p / two);
                 let q = turn_angle(self.beta - self.alpha - t + mod_two_pi(p));
                 Some([t, p, q])
             }
@@ -1025,9 +1025,12 @@ fn mod_two_pi<T: RealField + Copy>(angle: T) -> T {
     if reduced >= full { T::zero() } else { reduced }
 }
 
-/// The rounding error tolerated in a canonical Dubins quantity, $64\epsilon$.
+/// The rounding error tolerated in a canonical Dubins quantity, $4\epsilon$.
+///
+/// It is this tight because a straight leg amplifies an angular error: dropping a first turn of
+/// $\delta$ moves the far end of a leg of length $L$ by $\delta L$.
 fn rounding_tolerance<T: RealField + Copy>() -> T {
-    T::default_epsilon() * constant::<T>(64.0)
+    T::default_epsilon() * constant::<T>(4.0)
 }
 
 /// Reduces a turn's `angle` into $[0, 2\pi)$, treating a full turn short only by rounding error as
