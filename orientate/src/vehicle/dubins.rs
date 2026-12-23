@@ -46,6 +46,7 @@
 use nalgebra::{ComplexField, RealField, Vector2};
 
 use crate::GuidanceError;
+use crate::time_scaling::constant;
 use crate::validate::{finite, finite_vector, positive};
 use crate::vehicle::path::{Path, PathPoint};
 use crate::vehicle::{Turn, wrap_angle};
@@ -870,6 +871,19 @@ impl<T: RealField + Copy> CanonicalProblem<T> {
         })
     }
 
+    /// $\operatorname{atan2}(y, x)$, or $\alpha$ when both vanish to rounding.
+    ///
+    /// Both vanish when the two turn circles coincide, which leaves the angle free. Choosing
+    /// $\alpha$ gives a zero first turn, so identical poses get a zero-length path.
+    fn heading_angle(&self, y: T, x: T) -> T {
+        let tolerance = rounding_tolerance::<T>();
+        if y.abs() <= tolerance && x.abs() <= tolerance {
+            self.alpha
+        } else {
+            y.atan2(x)
+        }
+    }
+
     fn solve(&self, word: DubinsWord) -> Option<[T; 3]> {
         let two = T::one() + T::one();
         let six = two + two + two;
@@ -888,10 +902,10 @@ impl<T: RealField + Copy> CanonicalProblem<T> {
                 if p_sq < T::zero() {
                     return None;
                 }
-                let angle = (cb - ca).atan2(d + sa - sb);
-                let t = mod_two_pi(-self.alpha + angle);
+                let angle = self.heading_angle(cb - ca, d + sa - sb);
+                let t = turn_angle(-self.alpha + angle);
                 let p = p_sq.sqrt();
-                let q = mod_two_pi(self.beta - angle);
+                let q = turn_angle(self.beta - angle);
                 Some([t, p, q])
             }
             DubinsWord::NegativeStraightNegative => {
@@ -899,10 +913,10 @@ impl<T: RealField + Copy> CanonicalProblem<T> {
                 if p_sq < T::zero() {
                     return None;
                 }
-                let angle = (ca - cb).atan2(d - sa + sb);
-                let t = mod_two_pi(self.alpha - angle);
+                let angle = self.heading_angle(ca - cb, d - sa + sb);
+                let t = turn_angle(self.alpha - angle);
                 let p = p_sq.sqrt();
-                let q = mod_two_pi(-self.beta + angle);
+                let q = turn_angle(-self.beta + angle);
                 Some([t, p, q])
             }
             DubinsWord::PositiveStraightNegative => {
@@ -912,8 +926,8 @@ impl<T: RealField + Copy> CanonicalProblem<T> {
                 }
                 let p = p_sq.sqrt();
                 let angle = (-ca - cb).atan2(d + sa + sb) - (-two).atan2(p);
-                let t = mod_two_pi(-self.alpha + angle);
-                let q = mod_two_pi(-self.beta + angle);
+                let t = turn_angle(-self.alpha + angle);
+                let q = turn_angle(-self.beta + angle);
                 Some([t, p, q])
             }
             DubinsWord::NegativeStraightPositive => {
@@ -923,8 +937,8 @@ impl<T: RealField + Copy> CanonicalProblem<T> {
                 }
                 let p = p_sq.sqrt();
                 let angle = (ca + cb).atan2(d - sa - sb) - two.atan2(p);
-                let t = mod_two_pi(self.alpha - angle);
-                let q = mod_two_pi(self.beta - angle);
+                let t = turn_angle(self.alpha - angle);
+                let q = turn_angle(self.beta - angle);
                 Some([t, p, q])
             }
             DubinsWord::NegativePositiveNegative => {
@@ -933,8 +947,8 @@ impl<T: RealField + Copy> CanonicalProblem<T> {
                     return None;
                 }
                 let p = mod_two_pi(T::two_pi() - tmp.acos());
-                let t = mod_two_pi(self.alpha - (ca - cb).atan2(d - sa + sb) + mod_two_pi(p / two));
-                let q = mod_two_pi(self.alpha - self.beta - t + mod_two_pi(p));
+                let t = turn_angle(self.alpha - self.heading_angle(ca - cb, d - sa + sb) + mod_two_pi(p / two));
+                let q = turn_angle(self.alpha - self.beta - t + mod_two_pi(p));
                 Some([t, p, q])
             }
             DubinsWord::PositiveNegativePositive => {
@@ -943,8 +957,8 @@ impl<T: RealField + Copy> CanonicalProblem<T> {
                     return None;
                 }
                 let p = mod_two_pi(T::two_pi() - tmp.acos());
-                let t = mod_two_pi(-self.alpha - (ca - cb).atan2(d + sa - sb) + p / two);
-                let q = mod_two_pi(self.beta - self.alpha - t + mod_two_pi(p));
+                let t = turn_angle(-self.alpha - self.heading_angle(ca - cb, d + sa - sb) + p / two);
+                let q = turn_angle(self.beta - self.alpha - t + mod_two_pi(p));
                 Some([t, p, q])
             }
         }
@@ -955,9 +969,27 @@ impl<T: RealField + Copy> CanonicalProblem<T> {
 fn mod_two_pi<T: RealField + Copy>(angle: T) -> T {
     let full = T::two_pi();
     let reduced = angle - full * (angle / full).floor();
-    if reduced >= full || reduced < T::zero() {
+    let reduced = if reduced >= full || reduced < T::zero() {
         let wrapped = angle % full;
         if wrapped < T::zero() { wrapped + full } else { wrapped }
+    } else {
+        reduced
+    };
+    // A tiny negative `angle` rounds `wrapped + full` up to `full` itself.
+    if reduced >= full { T::zero() } else { reduced }
+}
+
+/// The rounding error tolerated in a canonical Dubins quantity, $64\epsilon$.
+fn rounding_tolerance<T: RealField + Copy>() -> T {
+    T::default_epsilon() * constant::<T>(64.0)
+}
+
+/// Reduces a turn's `angle` into $[0, 2\pi)$, treating a full turn short only by rounding error as
+/// no turn.
+fn turn_angle<T: RealField + Copy>(angle: T) -> T {
+    let reduced = mod_two_pi(angle);
+    if T::two_pi() - reduced <= rounding_tolerance::<T>() {
+        T::zero()
     } else {
         reduced
     }
