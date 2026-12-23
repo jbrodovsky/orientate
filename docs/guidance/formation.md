@@ -73,7 +73,7 @@ cargo run -p orientate-examples --example formation
 ```text
 law                     metric                  straight (m)      turn (m)
 LeaderFollower          2D slot error                  0.000         0.011
-CourseLeaderFollower    lane cross-track               0.025         4.119
+CourseLeaderFollower    lane cross-track               0.025         3.948
 ```
 
 ![Leader path and two wingmen tracking left and right formation slots](../examples/figures/formation.svg)
