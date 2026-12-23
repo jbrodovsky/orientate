@@ -319,7 +319,8 @@ fn compute_reference<T: RealField + Copy>(
     let position = leader.vehicle.position + rotated;
     let tangential = Vector2::new(-rotated.y, rotated.x) * leader.turn_rate;
     let velocity = leader.vehicle.velocity + tangential;
-    let acceleration = rotated * (-(leader.turn_rate * leader.turn_rate));
+    // -w^2 r, without forming w^2: it can overflow, and infinity times a zero offset is NaN.
+    let acceleration = Vector2::new(-tangential.y, tangential.x) * leader.turn_rate;
     if !position.iter().all(ComplexField::is_finite)
         || !velocity.iter().all(ComplexField::is_finite)
         || !acceleration.iter().all(ComplexField::is_finite)

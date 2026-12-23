@@ -1184,10 +1184,17 @@ impl<T: RealField + Copy> Guidance for IntegralLineOfSight<T> {
         let cross_track_error = state.cross_track_error();
         let ratio = (cross_track_error + self.integral_gain * self.cross_track_integral) / self.lookahead;
         let damping = T::one() + ratio * ratio;
-        let integral_rate = cross_track_error / self.lookahead / damping;
         let course = state.path_course() - ratio.atan();
-        let course_rate = state.path_course_rate()
-            - (state.cross_track_rate() + self.integral_gain * integral_rate) / self.lookahead / damping;
+        // Both rates go to zero as the ratio grows without bound, where the quotients below
+        // would be infinity over infinity.
+        let (integral_rate, feedback_rate) = if damping.is_finite() {
+            let integral_rate = cross_track_error / self.lookahead / damping;
+            let feedback = (state.cross_track_rate() + self.integral_gain * integral_rate) / self.lookahead / damping;
+            (integral_rate, feedback)
+        } else {
+            (T::zero(), T::zero())
+        };
+        let course_rate = state.path_course_rate() - feedback_rate;
         let setpoint = checked_setpoint(course, course_rate)?;
         self.cross_track_integral = finite(self.cross_track_integral + integral_rate * time_step)?;
         Ok(setpoint)
@@ -1413,7 +1420,8 @@ impl<T: RealField + Copy> Guidance for PurePursuit<T> {
             } else {
                 -T::one()
             };
-            side * velocity.norm()
+            // hypot: the squared components of a fast vehicle would overflow.
+            side * velocity.x.hypot(velocity.y)
         };
         // min(|g - p|, L), compared without forming |g - p|, which could overflow.
         let course_rate = if scaled_distance > self.lookahead / scale {
@@ -1674,7 +1682,8 @@ impl<T: RealField + Copy> Guidance for CourseRateLimiter<T> {
         let setpoint = self.last_course.map_or_else(
             || CourseSetpoint::new(wrap_angle(raw.course), clamped_rate),
             |last_course| {
-                let difference = wrap_angle(raw.course - last_course);
+                // Wrap first: subtracting from a huge course would lose `last_course` to rounding.
+                let difference = wrap_angle(wrap_angle(raw.course) - last_course);
                 let max_step = limit * time_step;
                 if difference.abs() <= max_step {
                     CourseSetpoint::new(wrap_angle(last_course + difference), clamped_rate)
