@@ -43,6 +43,7 @@ use core::marker::PhantomData;
 
 use nalgebra::{ComplexField, RealField, SVector};
 
+use crate::time_scaling::constant;
 use crate::validate::{finite_vector, positive};
 use crate::vehicle::VehicleState;
 use crate::{Guidance, GuidanceError};
@@ -316,49 +317,86 @@ fn saturate_acceleration<T: RealField + Copy, const N: usize>(
     Ok(AccelerationSetpoint::new(acceleration))
 }
 
-/// Computes the pure PN acceleration vector normal to the pursuer's velocity.
+/// Computes the pure PN acceleration vector normal to the pursuer's velocity, or `None` when it
+/// overflows: it then lies along [`pure_pn_direction`] and exceeds any finite limit.
 fn pure_pn_command<T: RealField + Copy, const N: usize>(
     kinematics: &EngagementKinematics<T, N>,
     pursuer_velocity: &SVector<T, N>,
     navigation_constant: T,
-    max_acceleration: T,
-) -> Result<SVector<T, N>, GuidanceError> {
-    if pursuer_velocity.amax() == T::zero() {
-        return Ok(SVector::zeros());
+) -> Option<SVector<T, N>> {
+    // Without the second test an overflowing factor would meet the zero rate and give NaN.
+    if pursuer_velocity.amax() == T::zero() || kinematics.los_normal_velocity.amax() == T::zero() {
+        return Some(SVector::zeros());
     }
-    let command = if kinematics.los_rate.iter().all(ComplexField::is_finite) {
-        let term = kinematics.los_rate * kinematics.unit_los.dot(pursuer_velocity)
-            - kinematics.unit_los * kinematics.los_rate.dot(pursuer_velocity);
-        term.scale(navigation_constant)
-    } else {
-        // Near zero range, los_rate overflows while the perpendicular direction remains finite.
-        let direction = kinematics.los_normal_velocity * kinematics.unit_los.dot(pursuer_velocity)
-            - kinematics.unit_los * kinematics.los_normal_velocity.dot(pursuer_velocity);
-        return saturate_direction(&direction, max_acceleration);
-    };
-    if command.iter().all(ComplexField::is_finite) {
-        Ok(command)
-    } else {
-        let direction = kinematics.los_normal_velocity * kinematics.unit_los.dot(pursuer_velocity)
-            - kinematics.unit_los * kinematics.los_normal_velocity.dot(pursuer_velocity);
-        saturate_direction(&direction, max_acceleration)
-    }
+    // Near zero range `los_rate` overflows, and so does everything built on it.
+    let term = kinematics.los_rate * kinematics.unit_los.dot(pursuer_velocity)
+        - kinematics.unit_los * kinematics.los_rate.dot(pursuer_velocity);
+    finite_or_none(term.scale(navigation_constant))
 }
 
-/// Computes the true PN acceleration vector normal to the line of sight.
+/// The direction of the pure PN command, formed from scaled velocities so that it cannot
+/// overflow.
+fn pure_pn_direction<T: RealField + Copy, const N: usize>(
+    kinematics: &EngagementKinematics<T, N>,
+    pursuer_velocity: &SVector<T, N>,
+) -> SVector<T, N> {
+    let normal = scaled_to_unit_peak(&kinematics.los_normal_velocity);
+    let velocity = scaled_to_unit_peak(pursuer_velocity);
+    normal * kinematics.unit_los.dot(&velocity) - kinematics.unit_los * normal.dot(&velocity)
+}
+
+/// Computes the true PN acceleration vector normal to the line of sight, or `None` when it
+/// overflows: it then lies along `los_normal_velocity` and exceeds any finite limit.
 fn true_pn_command<T: RealField + Copy, const N: usize>(
     kinematics: &EngagementKinematics<T, N>,
     navigation_constant: T,
+) -> Option<SVector<T, N>> {
+    // On a collision course the command is zero, even if the gain below overflows.
+    if kinematics.los_normal_velocity.amax() == T::zero() {
+        return Some(SVector::zeros());
+    }
+    finite_or_none(
+        kinematics
+            .los_rate
+            .scale(navigation_constant * kinematics.closing_speed),
+    )
+}
+
+/// `vector` if every component is finite.
+fn finite_or_none<T: RealField + Copy, const N: usize>(vector: SVector<T, N>) -> Option<SVector<T, N>> {
+    vector.iter().all(ComplexField::is_finite).then_some(vector)
+}
+
+/// `vector` divided by its largest magnitude, or `vector` itself if it is zero.
+fn scaled_to_unit_peak<T: RealField + Copy, const N: usize>(vector: &SVector<T, N>) -> SVector<T, N> {
+    let peak = vector.amax();
+    if peak == T::zero() {
+        *vector
+    } else {
+        vector.unscale(peak)
+    }
+}
+
+/// Adds `gain * extra` to a PN `command` before any saturation, so that neither term is clamped
+/// while the other can still cancel it.
+///
+/// A term that overflows dominates the finite one, and the result is saturated along it.
+fn augment<T: RealField + Copy, const N: usize>(
+    command: SVector<T, N>,
+    extra: &SVector<T, N>,
+    gain: T,
     max_acceleration: T,
 ) -> Result<SVector<T, N>, GuidanceError> {
-    let command = kinematics
-        .los_rate
-        .scale(navigation_constant * kinematics.closing_speed);
-    if command.iter().all(ComplexField::is_finite) {
-        Ok(command)
-    } else {
-        saturate_direction(&kinematics.los_normal_velocity, max_acceleration)
-    }
+    let Some(term) = finite_or_none(extra.scale(gain)) else {
+        return saturate_direction(extra, max_acceleration);
+    };
+    finite_or_none(command + term).map_or_else(
+        || {
+            let half = constant::<T>(0.5);
+            saturate_direction(&(command * half + term * half), max_acceleration)
+        },
+        Ok,
+    )
 }
 
 /// Returns a vector of length `max_acceleration` along `direction`, or zero if `direction` is
@@ -525,12 +563,11 @@ impl<T: RealField + Copy, const N: usize> Guidance for PureProportionalNavigatio
         let Some(kinematics) = engagement_kinematics(state, time_step)? else {
             return Ok(AccelerationSetpoint::new(SVector::zeros()));
         };
-        let command = pure_pn_command(
-            &kinematics,
-            &state.pursuer.velocity,
-            self.gains.navigation_constant,
-            self.gains.max_acceleration,
-        )?;
+        let velocity = &state.pursuer.velocity;
+        let command = match pure_pn_command(&kinematics, velocity, self.gains.navigation_constant) {
+            Some(command) => command,
+            None => saturate_direction(&pure_pn_direction(&kinematics, velocity), self.gains.max_acceleration)?,
+        };
         saturate_acceleration(&command, self.gains.max_acceleration)
     }
 
@@ -655,7 +692,10 @@ impl<T: RealField + Copy, const N: usize> Guidance for TrueProportionalNavigatio
         let Some(kinematics) = engagement_kinematics(state, time_step)? else {
             return Ok(AccelerationSetpoint::new(SVector::zeros()));
         };
-        let command = true_pn_command(&kinematics, self.gains.navigation_constant, self.gains.max_acceleration)?;
+        let command = match true_pn_command(&kinematics, self.gains.navigation_constant) {
+            Some(command) => command,
+            None => saturate_direction(&kinematics.los_normal_velocity, self.gains.max_acceleration)?,
+        };
         saturate_acceleration(&command, self.gains.max_acceleration)
     }
 
@@ -870,27 +910,27 @@ impl<T: RealField + Copy, const N: usize> Guidance for AugmentedProportionalNavi
         };
         let half = T::one() / (T::one() + T::one());
         let augmentation_gain = self.gains.navigation_constant * half;
+        let max_acceleration = self.gains.max_acceleration;
         let command = match self.base {
             AugmentationBase::True => {
-                let base_command =
-                    true_pn_command(&kinematics, self.gains.navigation_constant, self.gains.max_acceleration)?;
                 let target_normal = state.target_acceleration
                     - kinematics.unit_los * state.target_acceleration.dot(&kinematics.unit_los);
-                base_command + target_normal.scale(augmentation_gain)
+                match true_pn_command(&kinematics, self.gains.navigation_constant) {
+                    Some(command) => augment(command, &target_normal, augmentation_gain, max_acceleration)?,
+                    None => saturate_direction(&kinematics.los_normal_velocity, max_acceleration)?,
+                }
             }
             AugmentationBase::Pure => {
                 let Some((unit_velocity, _)) = normalize_with_norm(&state.pursuer.velocity)? else {
                     return Ok(AccelerationSetpoint::new(SVector::zeros()));
                 };
-                let base_command = pure_pn_command(
-                    &kinematics,
-                    &state.pursuer.velocity,
-                    self.gains.navigation_constant,
-                    self.gains.max_acceleration,
-                )?;
+                let velocity = &state.pursuer.velocity;
                 let target_normal =
                     state.target_acceleration - unit_velocity * state.target_acceleration.dot(&unit_velocity);
-                base_command + target_normal.scale(augmentation_gain)
+                match pure_pn_command(&kinematics, velocity, self.gains.navigation_constant) {
+                    Some(command) => augment(command, &target_normal, augmentation_gain, max_acceleration)?,
+                    None => saturate_direction(&pure_pn_direction(&kinematics, velocity), max_acceleration)?,
+                }
             }
         };
         saturate_acceleration(&command, self.gains.max_acceleration)
@@ -1062,22 +1102,35 @@ impl<T: RealField + Copy, const N: usize> Guidance for TerminalAngleGuidance<T, 
 
         let bias_velocity = target_velocity_normal - impact_normal.scale(pursuer_speed);
         let time_to_go = kinematics.range / kinematics.closing_speed;
-        let pn_term = true_pn_command(&kinematics, four, self.max_acceleration)?;
-        let command = if time_to_go > T::zero() && time_to_go.is_finite() {
-            let bias_term = bias_velocity.scale(two / time_to_go);
-            let accel_term = target_accel_normal.scale(three);
-            let sum = pn_term + bias_term + accel_term;
-            if sum.iter().all(ComplexField::is_finite) {
-                sum
-            } else {
-                let fallback = kinematics.los_normal_velocity.scale(four) + bias_velocity.scale(two);
-                saturate_direction(&fallback, self.max_acceleration)?
+        let pn_term = true_pn_command(&kinematics, four);
+        let command = if time_to_go.is_finite() {
+            // The direction the command tends to as the closing speed over range grows.
+            let fallback = || {
+                // Both terms are shrunk so that their sum cannot overflow.
+                let quarter = T::one() / four;
+                let direction = kinematics.los_normal_velocity.scale(two * quarter) + bias_velocity.scale(quarter);
+                if direction.amax() == T::zero() {
+                    let zero = SVector::zeros();
+                    augment(zero, &target_accel_normal, three, self.max_acceleration)
+                } else {
+                    saturate_direction(&direction, self.max_acceleration)
+                }
+            };
+            match pn_term {
+                Some(pn_term) if time_to_go > T::zero() => {
+                    let bias_term = bias_velocity.scale(two / time_to_go);
+                    match finite_or_none(pn_term + bias_term) {
+                        Some(sum) => augment(sum, &target_accel_normal, three, self.max_acceleration)?,
+                        None => fallback()?,
+                    }
+                }
+                _ => fallback()?,
             }
-        } else if time_to_go == T::zero() {
-            let fallback = kinematics.los_normal_velocity.scale(four) + bias_velocity.scale(two);
-            saturate_direction(&fallback, self.max_acceleration)?
         } else {
-            pn_term + target_accel_normal.scale(three)
+            match pn_term {
+                Some(pn_term) => augment(pn_term, &target_accel_normal, three, self.max_acceleration)?,
+                None => saturate_direction(&kinematics.los_normal_velocity, self.max_acceleration)?,
+            }
         };
         saturate_acceleration(&command, self.max_acceleration)
     }
