@@ -1921,8 +1921,9 @@ impl<T: RealField + Copy> Guidance for Loiter<T> {
         let offset = position - self.orbit.center;
         finite_vector(&offset)?;
         let half_radius = self.orbit.radius / (T::one() + T::one());
-        // The norm can only overflow to +inf, which is outside, as it should be.
-        let bearing = (offset.norm() >= half_radius).then(|| offset.y.atan2(offset.x));
+        // Scaled before the norm squares it, which would underflow on a tiny orbit. An overflow
+        // to +inf is outside, as it should be.
+        let bearing = (offset.unscale(half_radius).norm() >= T::one()).then(|| offset.y.atan2(offset.x));
         let tally = match self.tally {
             None => LoiterTally {
                 bearing,
