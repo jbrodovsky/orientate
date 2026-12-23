@@ -437,7 +437,7 @@ impl<T: RealField + Copy> TimeScaling for Trapezoidal<T> {
             }
         } else if time < cruise_end {
             // The value deceleration starts from, which a rounded `cruise_end` must not pass.
-            let cruise_limit = T::one() - half * self.peak_rate * self.acceleration_time;
+            let cruise_limit = T::one() - half * self.acceleration * self.acceleration_time * self.acceleration_time;
             TimeScalingSample {
                 value: (half * self.peak_rate * self.acceleration_time
                     + self.peak_rate * (time - self.acceleration_time))
@@ -451,7 +451,7 @@ impl<T: RealField + Copy> TimeScaling for Trapezoidal<T> {
             let time_to_go = (duration - time).min(self.acceleration_time);
             TimeScalingSample {
                 value: T::one() - half * self.acceleration * time_to_go * time_to_go,
-                rate: self.acceleration * time_to_go,
+                rate: (self.acceleration * time_to_go).min(self.peak_rate),
                 acceleration: -self.acceleration,
             }
         } else {

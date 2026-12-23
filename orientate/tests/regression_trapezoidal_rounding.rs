@@ -42,3 +42,22 @@ fn samples_stay_within_the_peak_rate_and_never_step_back() {
         time = time.next_up();
     }
 }
+
+#[test]
+fn the_value_never_steps_back_between_cruise_and_deceleration() {
+    let scaling = Trapezoidal::new(1.423_33_f32, 2.127_161_5).unwrap();
+    // Cruise ends one ramp before the end; walk across that instant one representable time at a time.
+    let ramp_time = scaling.peak_rate() / scaling.peak_acceleration();
+    let mut time = scaling.duration() - ramp_time;
+    for _ in 0..16 {
+        time = time.next_down();
+    }
+    let mut last_value = 0.0;
+    for _ in 0..32 {
+        let sample = scaling.sample(time).unwrap();
+        assert!(sample.value >= last_value, "stepped back at {time}: {} < {last_value}", sample.value);
+        assert!(sample.rate <= scaling.peak_rate());
+        last_value = sample.value;
+        time = time.next_up();
+    }
+}
