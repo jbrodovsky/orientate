@@ -303,6 +303,9 @@ impl<T: RealField + Copy> TimeScaling for MinimumJerk<T> {
         let normalized_time = time / self.duration;
         let normalized_time_squared = normalized_time * normalized_time;
         let normalized_time_cubed = normalized_time_squared * normalized_time;
+        // The polynomial can round one ULP above its peak, which overflows for a duration that
+        // `new` only just accepts.
+        let peak_acceleration = self.peak_acceleration();
         Ok(TimeScalingSample {
             value: normalized_time_cubed
                 * (constant::<T>(10.0) - constant::<T>(15.0) * normalized_time
@@ -311,10 +314,11 @@ impl<T: RealField + Copy> TimeScaling for MinimumJerk<T> {
                 * (constant::<T>(30.0) - constant::<T>(60.0) * normalized_time
                     + constant::<T>(30.0) * normalized_time_squared)
                 / self.duration,
-            acceleration: normalized_time
+            acceleration: (normalized_time
                 * (constant::<T>(60.0) - constant::<T>(180.0) * normalized_time
                     + constant::<T>(120.0) * normalized_time_squared)
-                / (self.duration * self.duration),
+                / (self.duration * self.duration))
+                .clamp(-peak_acceleration, peak_acceleration),
         })
     }
 }
