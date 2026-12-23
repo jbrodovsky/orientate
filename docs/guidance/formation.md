@@ -35,6 +35,13 @@ $$
 \dot\chi_d = \omega_{\text{ref}} - \frac{\dot e / \Delta_{\text{los}}}{1 + (e / \Delta_{\text{los}})^2}.
 $$
 
+The lane normal turns with the leader, so the error rate has a rotating-frame term:
+
+$$
+\dot e = (v - v_{\text{ref}}) \cdot \hat n_{\text{ref}}
+  - \omega_{\text{ref}} \, (p - p_{\text{ref}}) \cdot \hat t_{\text{ref}}.
+$$
+
 Because a constant-speed vehicle only steers its course, `CourseLeaderFollower` zeroes the
 cross-track distance to the slot's lane; along-track spacing during turns requires a separate speed
 controller if the outer and inner lanes travel at different arc speeds.
@@ -66,7 +73,7 @@ cargo run -p orientate-examples --example formation
 ```text
 law                     metric                  straight (m)      turn (m)
 LeaderFollower          2D slot error                  0.000         0.011
-CourseLeaderFollower    lane cross-track               0.025         4.119
+CourseLeaderFollower    lane cross-track               0.025         3.948
 ```
 
 ![Leader path and two wingmen tracking left and right formation slots](../examples/figures/formation.svg)
