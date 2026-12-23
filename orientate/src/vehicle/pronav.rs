@@ -380,7 +380,8 @@ fn scaled_to_unit_peak<T: RealField + Copy, const N: usize>(vector: &SVector<T, 
 /// Adds `gain * extra` to a PN `command` before any saturation, so that neither term is clamped
 /// while the other can still cancel it.
 ///
-/// A term that overflows dominates the finite one, and the result is saturated along it.
+/// A term that overflows dominates the finite one, and the result is saturated along it. That
+/// direction is the direction of `extra`, so `gain` must be positive.
 fn augment<T: RealField + Copy, const N: usize>(
     command: SVector<T, N>,
     extra: &SVector<T, N>,
