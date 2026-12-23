@@ -8,6 +8,21 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+### Fixed
+
+- `DubinsPath` no longer returns a full circle for identical or near-identical poses (#76).
+- `Trapezoidal` and limited segments stay inside their rate limit when the cruise is far longer
+  than the ramps (#77).
+- `CourseLeaderFollower`'s course rate includes the rotating-frame term (#78).
+- `So3::interpolate` no longer flips quaternion sign near a half turn (#79).
+- Augmented PN and terminal-angle guidance saturate after summing all terms, and PN laws saturate
+  large inputs instead of returning `NonFinite` (#80).
+- `MinimumJerk::sample` returns finite accelerations at the shortest accepted durations (#81).
+- `DubinsPath` rejects non-finite segments and handles very large and very small problems (#82).
+- `Loiter` counts turns on very small orbits (#83).
+- Extreme inputs no longer bias or fail `CourseRateLimiter`, `IntegralLineOfSight`, `PurePursuit`,
+  `LeaderFollower` or `CourseLeaderFollower` (#84).
+
 ## [0.4.1] - 2026-12-22
 
 The first 0.4 release on crates.io. 0.4.0 was tagged but could not be published, because it depended
