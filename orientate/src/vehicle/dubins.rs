@@ -283,6 +283,36 @@ impl<T: RealField + Copy> DubinsSegment<T> {
         }
     }
 
+    /// Whether every stored quantity is finite.
+    fn is_finite(&self) -> bool {
+        match self {
+            Self::Arc {
+                center,
+                radius,
+                start_angle,
+                sweep,
+                start_course,
+                ..
+            } => {
+                center.iter().all(ComplexField::is_finite)
+                    && [*radius, *start_angle, *sweep, *start_course]
+                        .iter()
+                        .all(ComplexField::is_finite)
+            }
+            Self::Straight {
+                start,
+                end,
+                tangent,
+                length,
+            } => {
+                [start, end, tangent]
+                    .iter()
+                    .all(|vector| vector.iter().all(ComplexField::is_finite))
+                    && length.is_finite()
+            }
+        }
+    }
+
     /// Evaluates the pose and signed curvature at distance `along` from the segment start.
     fn sample_at(&self, along: T) -> (Pose2<T>, T) {
         match self {
@@ -353,12 +383,9 @@ impl<T: RealField + Copy> DubinsSegment<T> {
                 let tangent = Vector2::new(-radial.y, radial.x) * sign;
                 let diff = position - point;
                 finite_vector(&diff)?;
-                let distance_sq = diff.dot(&diff);
-                if !distance_sq.is_finite() {
-                    return Err(GuidanceError::NonFinite);
-                }
+                let distance = finite(diff.x.hypot(diff.y))?;
                 let path_point = PathPoint::new(point, tangent, sign / *radius)?;
-                Ok((path_point, distance_sq))
+                Ok((path_point, distance))
             }
             Self::Straight {
                 start, tangent, length, ..
@@ -367,12 +394,9 @@ impl<T: RealField + Copy> DubinsSegment<T> {
                 let point = *start + *tangent * along;
                 let diff = position - point;
                 finite_vector(&diff)?;
-                let distance_sq = diff.dot(&diff);
-                if !distance_sq.is_finite() {
-                    return Err(GuidanceError::NonFinite);
-                }
+                let distance = finite(diff.x.hypot(diff.y))?;
                 let path_point = PathPoint::new(point, *tangent, T::zero())?;
-                Ok((path_point, distance_sq))
+                Ok((path_point, distance))
             }
         }
     }
@@ -568,6 +592,9 @@ impl<T: RealField + Copy> DubinsPath<T> {
                     seg
                 }
             };
+            if !segment.is_finite() || !cursor.is_finite() {
+                return Err(GuidanceError::NonFinite);
+            }
             *slot = segment;
         }
         Ok(Self {
@@ -810,9 +837,9 @@ impl<T: RealField + Copy> Path for DubinsPath<T> {
         finite_vector(position)?;
         let mut best: Option<(PathPoint<T>, T)> = None;
         for segment in &self.segments {
-            let (point, distance_sq) = segment.project_point(position)?;
-            if best.is_none_or(|(_, best_dist_sq)| distance_sq <= best_dist_sq) {
-                best = Some((point, distance_sq));
+            let (point, distance) = segment.project_point(position)?;
+            if best.is_none_or(|(_, best_distance)| distance <= best_distance) {
+                best = Some((point, distance));
             }
         }
         best.map(|(point, _)| point).ok_or(GuidanceError::NonFinite)
@@ -843,7 +870,8 @@ impl<T: RealField + Copy> CanonicalProblem<T> {
         }
         let delta = goal.position - start.position;
         finite_vector(&delta)?;
-        let raw_distance = delta.norm();
+        // hypot neither overflows nor underflows in squaring the components.
+        let raw_distance = delta.x.hypot(delta.y);
         if !raw_distance.is_finite() {
             return Err(GuidanceError::NonFinite);
         }
@@ -884,6 +912,16 @@ impl<T: RealField + Copy> CanonicalProblem<T> {
         }
     }
 
+    /// $p = \sqrt{p^2}$, or $d$ when $p^2$ overflows: the $O(1)$ terms of $p$ are then far below
+    /// the rounding error of $d$.
+    fn straight_length(&self, p_squared: T) -> T {
+        if p_squared.is_finite() {
+            p_squared.sqrt()
+        } else {
+            self.distance
+        }
+    }
+
     fn solve(&self, word: DubinsWord) -> Option<[T; 3]> {
         let two = T::one() + T::one();
         let six = two + two + two;
@@ -896,6 +934,14 @@ impl<T: RealField + Copy> CanonicalProblem<T> {
             self.cos_beta,
             self.cos_diff,
         );
+        // The turn-turn-turn words need d <= 4; returning early also keeps d * d from overflowing.
+        let turns_only = matches!(
+            word,
+            DubinsWord::NegativePositiveNegative | DubinsWord::PositiveNegativePositive
+        );
+        if turns_only && d > eight {
+            return None;
+        }
         match word {
             DubinsWord::PositiveStraightPositive => {
                 let p_sq = two + d * d - two * c_ab + two * d * (sa - sb);
@@ -904,7 +950,7 @@ impl<T: RealField + Copy> CanonicalProblem<T> {
                 }
                 let angle = self.heading_angle(cb - ca, d + sa - sb);
                 let t = turn_angle(-self.alpha + angle);
-                let p = p_sq.sqrt();
+                let p = self.straight_length(p_sq);
                 let q = turn_angle(self.beta - angle);
                 Some([t, p, q])
             }
@@ -915,7 +961,7 @@ impl<T: RealField + Copy> CanonicalProblem<T> {
                 }
                 let angle = self.heading_angle(ca - cb, d - sa + sb);
                 let t = turn_angle(self.alpha - angle);
-                let p = p_sq.sqrt();
+                let p = self.straight_length(p_sq);
                 let q = turn_angle(-self.beta + angle);
                 Some([t, p, q])
             }
@@ -924,7 +970,7 @@ impl<T: RealField + Copy> CanonicalProblem<T> {
                 if p_sq < T::zero() {
                     return None;
                 }
-                let p = p_sq.sqrt();
+                let p = self.straight_length(p_sq);
                 let angle = (-ca - cb).atan2(d + sa + sb) - (-two).atan2(p);
                 let t = turn_angle(-self.alpha + angle);
                 let q = turn_angle(-self.beta + angle);
@@ -935,7 +981,7 @@ impl<T: RealField + Copy> CanonicalProblem<T> {
                 if p_sq < T::zero() {
                     return None;
                 }
-                let p = p_sq.sqrt();
+                let p = self.straight_length(p_sq);
                 let angle = (ca + cb).atan2(d - sa - sb) - two.atan2(p);
                 let t = turn_angle(self.alpha - angle);
                 let q = turn_angle(self.beta - angle);
