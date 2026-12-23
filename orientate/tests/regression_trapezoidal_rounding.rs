@@ -55,7 +55,11 @@ fn the_value_never_steps_back_between_cruise_and_deceleration() {
     let mut last_value = 0.0;
     for _ in 0..32 {
         let sample = scaling.sample(time).unwrap();
-        assert!(sample.value >= last_value, "stepped back at {time}: {} < {last_value}", sample.value);
+        assert!(
+            sample.value >= last_value,
+            "stepped back at {time}: {} < {last_value}",
+            sample.value
+        );
         assert!(sample.rate <= scaling.peak_rate());
         last_value = sample.value;
         time = time.next_up();
