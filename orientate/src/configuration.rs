@@ -343,15 +343,10 @@ impl<T: RealField + Copy, P: Perturbation> Configuration for So3<T, P> {
         if fraction <= constant::<T>(0.5) {
             return self.boxplus(&(delta * fraction));
         }
-        let dot = self.unit_quaternion().coords.dot(&goal.unit_quaternion().coords);
-        let flip = if dot == T::zero() {
-            // Exact half turn: break the sign tie with the geodesic midpoint, whose dot product
-            // with the aligned endpoint is cos(pi/4) > 0.
-            let midpoint = self.boxplus(&(delta * constant::<T>(0.5)));
-            midpoint.unit_quaternion().coords.dot(&goal.unit_quaternion().coords) < T::zero()
-        } else {
-            dot < T::zero()
-        };
+        // Align with the geodesic midpoint, whose dot product with the aligned endpoint is at
+        // least cos(pi/4). The endpoints' own dot product rounds to either sign near a half turn.
+        let midpoint = self.boxplus(&(delta * constant::<T>(0.5)));
+        let flip = midpoint.unit_quaternion().coords.dot(&goal.unit_quaternion().coords) < T::zero();
         let end = if flip {
             Self::from_unit_quaternion(UnitQuaternion::new_unchecked(Quaternion::from_vector(
                 -goal.unit_quaternion().coords,
