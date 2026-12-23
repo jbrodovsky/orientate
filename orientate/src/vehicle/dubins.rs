@@ -343,7 +343,7 @@ impl<T: RealField + Copy> DubinsSegment<T> {
         }
     }
 
-    /// Projects `position` onto this bounded segment and returns the path point and squared
+    /// Projects `position` onto this bounded segment and returns the path point and its
     /// distance.
     fn project_point(&self, position: &Vector2<T>) -> Result<(PathPoint<T>, T), GuidanceError> {
         match self {
@@ -912,7 +912,7 @@ impl<T: RealField + Copy> CanonicalProblem<T> {
         }
     }
 
-    /// $p = \sqrt{p^2}$, or $d$ when $p^2$ overflows: the $O(1)$ terms of $p$ are then far below
+    /// $p = \sqrt{p^2}$, or $d$ when $p^2$ overflows to infinity or to NaN: the $O(1)$ terms of $p$ are then far below
     /// the rounding error of $d$.
     fn straight_length(&self, p_squared: T) -> T {
         if p_squared.is_finite() {
@@ -934,7 +934,7 @@ impl<T: RealField + Copy> CanonicalProblem<T> {
             self.cos_beta,
             self.cos_diff,
         );
-        // The turn-turn-turn words need d <= 4; returning early also keeps d * d from overflowing.
+        // The turn-turn-turn words need d <= 6; returning early also keeps d * d from overflowing.
         let turns_only = matches!(
             word,
             DubinsWord::NegativePositiveNegative | DubinsWord::PositiveNegativePositive
