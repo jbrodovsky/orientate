@@ -810,24 +810,41 @@ impl<T: RealField + Copy> DubinsPath<T> {
     pub fn sample(&self, arc_length: T) -> Result<(Pose2<T>, T), GuidanceError> {
         let clamped = finite(arc_length)?.clamp(T::zero(), self.length);
         if clamped == T::zero() {
-            let (_, curvature) = self.segments[0].sample_at(T::zero());
+            let curvature = if self.length == T::zero() {
+                T::zero()
+            } else {
+                self.segments
+                    .iter()
+                    .find(|segment| segment.length() > T::zero())
+                    .map_or_else(T::zero, |segment| segment.sample_at(T::zero()).1)
+            };
             return Ok((self.start, curvature));
         }
-        let first_len = self.segments[0].length();
-        if clamped < first_len {
-            return Ok(self.segments[0].sample_at(clamped));
-        }
-        let after_first = clamped - first_len;
-        let second_len = self.segments[1].length();
-        if after_first < second_len {
-            return Ok(self.segments[1].sample_at(after_first));
-        }
-        let after_second = after_first - second_len;
         if clamped >= self.length {
-            let (_, curvature) = self.segments[2].sample_at(self.segments[2].length());
+            let curvature = self
+                .segments
+                .iter()
+                .rfind(|segment| segment.length() > T::zero())
+                .map_or_else(T::zero, |segment| segment.sample_at(segment.length()).1);
             return Ok((self.goal, curvature));
         }
-        Ok(self.segments[2].sample_at(after_second))
+        let mut remaining = clamped;
+        let mut last_active: Option<&DubinsSegment<T>> = None;
+        for segment in &self.segments {
+            let segment_length = segment.length();
+            if segment_length == T::zero() {
+                continue;
+            }
+            last_active = Some(segment);
+            if remaining < segment_length {
+                return Ok(segment.sample_at(remaining));
+            }
+            remaining -= segment_length;
+        }
+        if let Some(segment) = last_active {
+            return Ok(segment.sample_at(segment.length()));
+        }
+        Ok((self.goal, T::zero()))
     }
 }
 
@@ -840,13 +857,26 @@ impl<T: RealField + Copy> Path for DubinsPath<T> {
     fn project(&self, position: &Vector2<T>) -> Result<PathPoint<T>, GuidanceError> {
         finite_vector(position)?;
         let mut best: Option<(PathPoint<T>, T)> = None;
-        for segment in &self.segments {
-            let (point, distance) = segment.project_point(position)?;
-            if best.is_none_or(|(_, best_distance)| distance <= best_distance) {
-                best = Some((point, distance));
+        if self.length > T::zero() {
+            for segment in &self.segments {
+                if segment.length() == T::zero() {
+                    continue;
+                }
+                let (point, distance) = segment.project_point(position)?;
+                if best.is_none_or(|(_, best_distance)| distance <= best_distance) {
+                    best = Some((point, distance));
+                }
             }
         }
-        best.map(|(point, _)| point).ok_or(GuidanceError::NonFinite)
+        if let Some((point, _)) = best {
+            Ok(point)
+        } else {
+            PathPoint::new(
+                self.start.position,
+                Vector2::new(self.start.course.cos(), self.start.course.sin()),
+                T::zero(),
+            )
+        }
     }
 }
 
