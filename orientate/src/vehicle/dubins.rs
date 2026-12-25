@@ -564,9 +564,13 @@ impl<T: RealField + Copy> DubinsPath<T> {
                     let center = cursor.position + normal * radius;
                     let offset = cursor.position - center;
                     let start_angle = offset.y.atan2(offset.x);
-                    let sweep = sign * norm_len;
-                    let end_angle = start_angle + sweep;
-                    let end_position = center + Vector2::new(end_angle.cos(), end_angle.sin()) * radius;
+                    let (sweep, end_position) = if norm_len == T::zero() {
+                        (T::zero(), cursor.position)
+                    } else {
+                        let sweep = sign * norm_len;
+                        let end_angle = start_angle + sweep;
+                        (sweep, center + Vector2::new(end_angle.cos(), end_angle.sin()) * radius)
+                    };
                     let start_course = cursor.course;
                     cursor = Pose2::new(end_position, wrap_angle(start_course + sweep));
                     DubinsSegment::Arc {
@@ -856,7 +860,6 @@ struct CanonicalProblem<T: RealField + Copy> {
     cos_alpha: T,
     sin_beta: T,
     cos_beta: T,
-    cos_diff: T,
 }
 
 impl<T: RealField + Copy> CanonicalProblem<T> {
@@ -884,8 +887,8 @@ impl<T: RealField + Copy> CanonicalProblem<T> {
         } else {
             T::zero()
         };
-        let alpha = mod_two_pi(start.course - chord_angle);
-        let beta = mod_two_pi(goal.course - chord_angle);
+        let alpha = wrap_angle(start.course - chord_angle);
+        let beta = wrap_angle(goal.course - chord_angle);
         Ok(Self {
             radius,
             distance,
@@ -895,7 +898,6 @@ impl<T: RealField + Copy> CanonicalProblem<T> {
             cos_alpha: alpha.cos(),
             sin_beta: beta.sin(),
             cos_beta: beta.cos(),
-            cos_diff: (alpha - beta).cos(),
         })
     }
 
@@ -912,100 +914,117 @@ impl<T: RealField + Copy> CanonicalProblem<T> {
         }
     }
 
-    /// $p = \sqrt{p^2}$, or $d$ when $p^2$ overflows to infinity or to NaN: the $O(1)$ terms of $p$ are then far below
-    /// the rounding error of $d$.
-    fn straight_length(&self, p_squared: T) -> T {
-        if p_squared.is_finite() {
-            p_squared.sqrt()
-        } else {
-            self.distance
+    /// Computes `(straight, tangent_angle)` for a cross-tangent (`PSN` or `NSP`) path.
+    ///
+    /// `signed_sum_sin` is $+\sin\alpha + \sin\beta$ for `PSN` and $-(\sin\alpha + \sin\beta)$
+    /// for `NSP`; `target_offset` is $-2$ for `PSN` and $+2$ for `NSP`.
+    fn cross_tangent(&self, center_dx: T, center_dy: T, signed_sum_sin: T, target_offset: T) -> Option<(T, T)> {
+        let two = T::one() + T::one();
+        let distance = self.distance;
+        if distance <= T::one() {
+            let half_diff_sin = ((self.alpha - self.beta) / two).sin();
+            let straight = if half_diff_sin == T::zero() && signed_sum_sin == T::zero() {
+                distance
+            } else {
+                let chord_term = distance * (distance + two * signed_sum_sin);
+                let heading_term = two * half_diff_sin;
+                let straight_squared = chord_term - heading_term * heading_term;
+                if straight_squared < T::zero() {
+                    return None;
+                }
+                straight_squared.sqrt()
+            };
+            let cross = center_dy * straight - target_offset * center_dx;
+            let dot = center_dx * straight + target_offset * center_dy;
+            return Some((straight, cross.atan2(dot)));
         }
+        let center_distance = center_dx.hypot(center_dy);
+        if center_distance < two {
+            return None;
+        }
+        let straight_squared = (center_distance - two) * (center_distance + two);
+        let straight = if straight_squared.is_finite() {
+            straight_squared.sqrt()
+        } else {
+            center_distance
+        };
+        let angle = center_dy.atan2(center_dx) - target_offset.atan2(straight);
+        Some((straight, angle))
     }
 
     fn solve(&self, word: DubinsWord) -> Option<[T; 3]> {
         let two = T::one() + T::one();
-        let six = two + two + two;
-        let eight = six + two;
-        let d = self.distance;
-        let (sa, ca, sb, cb, c_ab) = (
-            self.sin_alpha,
-            self.cos_alpha,
-            self.sin_beta,
-            self.cos_beta,
-            self.cos_diff,
-        );
-        // The turn-turn-turn words need d <= 6; returning early also keeps d * d from overflowing.
-        let turns_only = matches!(
-            word,
-            DubinsWord::NegativePositiveNegative | DubinsWord::PositiveNegativePositive
-        );
-        if turns_only && d > eight {
-            return None;
-        }
+        let four = two + two;
+        let distance = self.distance;
+        let (sin_alpha, cos_alpha, sin_beta, cos_beta) = (self.sin_alpha, self.cos_alpha, self.sin_beta, self.cos_beta);
         match word {
             DubinsWord::PositiveStraightPositive => {
-                let p_sq = two + d * d - two * c_ab + two * d * (sa - sb);
-                if p_sq < T::zero() {
-                    return None;
-                }
-                let angle = self.heading_angle(cb - ca, d + sa - sb);
-                let t = turn_angle(-self.alpha + angle);
-                let p = self.straight_length(p_sq);
-                let q = turn_angle(self.beta - angle);
-                Some([t, p, q])
+                let center_dx = distance + (sin_alpha - sin_beta);
+                let center_dy = cos_beta - cos_alpha;
+                let straight = center_dx.hypot(center_dy);
+                let angle = self.heading_angle(center_dy, center_dx);
+                let first_turn = turn_angle(-self.alpha + angle);
+                let second_turn = turn_angle(self.beta - angle);
+                Some([first_turn, straight, second_turn])
             }
             DubinsWord::NegativeStraightNegative => {
-                let p_sq = two + d * d - two * c_ab + two * d * (sb - sa);
-                if p_sq < T::zero() {
-                    return None;
-                }
-                let angle = self.heading_angle(ca - cb, d - sa + sb);
-                let t = turn_angle(self.alpha - angle);
-                let p = self.straight_length(p_sq);
-                let q = turn_angle(-self.beta + angle);
-                Some([t, p, q])
+                let center_dx = distance + (sin_beta - sin_alpha);
+                let center_dy = cos_alpha - cos_beta;
+                let straight = center_dx.hypot(center_dy);
+                let angle = self.heading_angle(center_dy, center_dx);
+                let first_turn = turn_angle(self.alpha - angle);
+                let second_turn = turn_angle(-self.beta + angle);
+                Some([first_turn, straight, second_turn])
             }
             DubinsWord::PositiveStraightNegative => {
-                let p_sq = d * d - two + two * c_ab + two * d * (sa + sb);
-                if p_sq < T::zero() {
-                    return None;
-                }
-                let p = self.straight_length(p_sq);
-                let angle = (-ca - cb).atan2(d + sa + sb) - (-two).atan2(p);
-                let t = turn_angle(-self.alpha + angle);
-                let q = turn_angle(-self.beta + angle);
-                Some([t, p, q])
+                let signed_sum_sin = sin_alpha + sin_beta;
+                let center_dx = distance + signed_sum_sin;
+                let center_dy = -cos_alpha - cos_beta;
+                let (straight, angle) = self.cross_tangent(center_dx, center_dy, signed_sum_sin, -two)?;
+                let first_turn = turn_angle(-self.alpha + angle);
+                let second_turn = turn_angle(-self.beta + angle);
+                Some([first_turn, straight, second_turn])
             }
             DubinsWord::NegativeStraightPositive => {
-                let p_sq = d * d - two + two * c_ab - two * d * (sa + sb);
-                if p_sq < T::zero() {
-                    return None;
-                }
-                let p = self.straight_length(p_sq);
-                let angle = (ca + cb).atan2(d - sa - sb) - two.atan2(p);
-                let t = turn_angle(self.alpha - angle);
-                let q = turn_angle(self.beta - angle);
-                Some([t, p, q])
+                let signed_sum_sin = -(sin_alpha + sin_beta);
+                let center_dx = distance + signed_sum_sin;
+                let center_dy = cos_alpha + cos_beta;
+                let (straight, angle) = self.cross_tangent(center_dx, center_dy, signed_sum_sin, two)?;
+                let first_turn = turn_angle(self.alpha - angle);
+                let second_turn = turn_angle(self.beta - angle);
+                Some([first_turn, straight, second_turn])
             }
             DubinsWord::NegativePositiveNegative => {
-                let tmp = (six - d * d + two * c_ab + two * d * (sa - sb)) / eight;
-                if tmp.abs() > T::one() {
+                let center_dx = distance + (sin_beta - sin_alpha);
+                let center_dy = cos_alpha - cos_beta;
+                let center_distance = center_dx.hypot(center_dy);
+                if center_distance > four {
                     return None;
                 }
-                let p = mod_two_pi(T::two_pi() - tmp.acos());
-                let t = turn_angle(self.alpha - self.heading_angle(ca - cb, d - sa + sb) + mod_two_pi(p / two));
-                let q = turn_angle(self.alpha - self.beta - t + mod_two_pi(p));
-                Some([t, p, q])
+                if center_distance == T::zero() {
+                    return Some([T::zero(), T::zero(), turn_angle(self.alpha - self.beta)]);
+                }
+                let middle_arc = T::two_pi() - two * (center_distance / four).asin();
+                let angle = self.heading_angle(center_dy, center_dx);
+                let first_turn = turn_angle(self.alpha - angle + middle_arc / two);
+                let second_turn = turn_angle(self.alpha - self.beta - first_turn + middle_arc);
+                Some([first_turn, middle_arc, second_turn])
             }
             DubinsWord::PositiveNegativePositive => {
-                let tmp = (six - d * d + two * c_ab + two * d * (sb - sa)) / eight;
-                if tmp.abs() > T::one() {
+                let center_dx = distance + (sin_alpha - sin_beta);
+                let center_dy = cos_beta - cos_alpha;
+                let center_distance = center_dx.hypot(center_dy);
+                if center_distance > four {
                     return None;
                 }
-                let p = mod_two_pi(T::two_pi() - tmp.acos());
-                let t = turn_angle(-self.alpha + self.heading_angle(cb - ca, d + sa - sb) + p / two);
-                let q = turn_angle(self.beta - self.alpha - t + mod_two_pi(p));
-                Some([t, p, q])
+                if center_distance == T::zero() {
+                    return Some([T::zero(), T::zero(), turn_angle(self.beta - self.alpha)]);
+                }
+                let middle_arc = T::two_pi() - two * (center_distance / four).asin();
+                let angle = self.heading_angle(center_dy, center_dx);
+                let first_turn = turn_angle(-self.alpha + angle + middle_arc / two);
+                let second_turn = turn_angle(self.beta - self.alpha - first_turn + middle_arc);
+                Some([first_turn, middle_arc, second_turn])
             }
         }
     }
