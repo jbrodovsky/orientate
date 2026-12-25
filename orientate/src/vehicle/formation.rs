@@ -50,7 +50,7 @@
 use nalgebra::{ComplexField, RealField, Vector2};
 
 use crate::validate::{finite, positive};
-use crate::vehicle::path::CourseSetpoint;
+use crate::vehicle::path::{CourseSetpoint, damped_quotient};
 use crate::vehicle::{VehicleState, wrap_angle};
 use crate::{Guidance, GuidanceError, Setpoint};
 
@@ -729,7 +729,13 @@ impl<T: RealField + Copy> Guidance for CourseLeaderFollower<T> {
         }
         let reference = compute_reference(&state.leader, &self.offset)?;
         if reference.velocity.amax() == T::zero() {
-            let to_slot = reference.position - state.follower.position;
+            let raw_to_slot = reference.position - state.follower.position;
+            let to_slot = if raw_to_slot.iter().all(ComplexField::is_finite) {
+                raw_to_slot
+            } else {
+                let two = T::one() + T::one();
+                reference.position.unscale(two) - state.follower.position.unscale(two)
+            };
             let course = if to_slot.amax() > T::zero() {
                 wrap_angle(to_slot.y.atan2(to_slot.x))
             } else {
@@ -747,7 +753,7 @@ impl<T: RealField + Copy> Guidance for CourseLeaderFollower<T> {
         )?;
         let ratio = cross_track_error / self.lookahead;
         let course = reference.course - ratio.atan();
-        let course_rate = reference.turn_rate - cross_track_rate / self.lookahead / (T::one() + ratio * ratio);
+        let course_rate = reference.turn_rate - damped_quotient(cross_track_rate, cross_track_error, self.lookahead);
         checked_course(course, course_rate)
     }
 

@@ -1021,10 +1021,11 @@ impl<T: RealField + Copy> Guidance for LineOfSight<T> {
 
     fn update(&mut self, state: &PathState<T>, time_step: T) -> Result<CourseSetpoint<T>, GuidanceError> {
         positive(time_step)?;
-        let ratio = state.cross_track_error() / self.lookahead;
+        let cross_track_error = state.cross_track_error();
+        let ratio = cross_track_error / self.lookahead;
         let course = state.path_course() - ratio.atan();
         let course_rate =
-            state.path_course_rate() - state.cross_track_rate() / self.lookahead / (T::one() + ratio * ratio);
+            state.path_course_rate() - damped_quotient(state.cross_track_rate(), cross_track_error, self.lookahead);
         checked_setpoint(course, course_rate)
     }
 
@@ -1182,18 +1183,15 @@ impl<T: RealField + Copy> Guidance for IntegralLineOfSight<T> {
     fn update(&mut self, state: &PathState<T>, time_step: T) -> Result<CourseSetpoint<T>, GuidanceError> {
         let time_step = positive(time_step)?;
         let cross_track_error = state.cross_track_error();
-        let ratio = (cross_track_error + self.integral_gain * self.cross_track_integral) / self.lookahead;
-        let damping = T::one() + ratio * ratio;
+        let offset = cross_track_error + self.integral_gain * self.cross_track_integral;
+        let ratio = offset / self.lookahead;
         let course = state.path_course() - ratio.atan();
-        // Both rates go to zero as the ratio grows without bound, where the quotients below
-        // would be infinity over infinity.
-        let (integral_rate, feedback_rate) = if damping.is_finite() {
-            let integral_rate = cross_track_error / self.lookahead / damping;
-            let feedback = (state.cross_track_rate() + self.integral_gain * integral_rate) / self.lookahead / damping;
-            (integral_rate, feedback)
-        } else {
-            (T::zero(), T::zero())
-        };
+        let integral_rate = damped_quotient(cross_track_error, offset, self.lookahead);
+        let feedback_rate = damped_quotient(
+            state.cross_track_rate() + self.integral_gain * integral_rate,
+            offset,
+            self.lookahead,
+        );
         let course_rate = state.path_course_rate() - feedback_rate;
         let setpoint = checked_setpoint(course, course_rate)?;
         self.cross_track_integral = finite(self.cross_track_integral + integral_rate * time_step)?;
@@ -1562,11 +1560,36 @@ impl<T: RealField + Copy> Guidance for VectorField<T> {
 
     fn update(&mut self, state: &PathState<T>, time_step: T) -> Result<CourseSetpoint<T>, GuidanceError> {
         positive(time_step)?;
-        let scaled_error = self.gain * state.cross_track_error();
+        let cross_track_error = state.cross_track_error();
+        let cross_track_rate = state.cross_track_rate();
+        let scaled_error = self.gain * cross_track_error;
         let amplitude = self.approach_angle / T::frac_pi_2();
         let course = state.path_course() - amplitude * scaled_error.atan();
-        let course_rate = state.path_course_rate()
-            - amplitude * self.gain * state.cross_track_rate() / (T::one() + scaled_error * scaled_error);
+        // Evaluate k * e_dot / (1 + (k * e)^2) without squaring large k * e. When k * e overflows,
+        // 1 + (k * e)^2 = (k * e)^2 in floating point, so divide by max(k, |e|) first in
+        // e_dot / (k * e^2).
+        let feedback_rate = if !scaled_error.is_finite() {
+            let rate_over_gain_error_sq = if self.gain >= cross_track_error.abs() {
+                ((cross_track_rate / self.gain) / cross_track_error) / cross_track_error
+            } else {
+                ((cross_track_rate / cross_track_error) / self.gain) / cross_track_error
+            };
+            amplitude * rate_over_gain_error_sq
+        } else if scaled_error.abs() <= T::one() {
+            let damping = T::one() + scaled_error * scaled_error;
+            amplitude * (self.gain * (cross_track_rate / damping))
+        } else {
+            let inverse_scaled = scaled_error.recip();
+            let damping = T::one() + inverse_scaled * inverse_scaled;
+            let quotient = cross_track_rate / cross_track_error;
+            let scaled = if quotient.is_finite() {
+                quotient * inverse_scaled
+            } else {
+                (cross_track_rate * inverse_scaled) / cross_track_error
+            };
+            amplitude * (scaled / damping)
+        };
+        let course_rate = state.path_course_rate() - feedback_rate;
         checked_setpoint(course, course_rate)
     }
 
@@ -1987,6 +2010,37 @@ fn checked_setpoint<T: RealField + Copy>(course: T, course_rate: T) -> Result<Co
         Ok(setpoint)
     } else {
         Err(GuidanceError::NonFinite)
+    }
+}
+
+/// Evaluates the damped lookahead quotient $\Delta n / (w^2 + \Delta^2)$ without intermediate
+/// overflow.
+///
+/// ```math
+/// \frac{\Delta \, n}{w^2 + \Delta^2} =
+/// \begin{cases}
+///   \dfrac{n / (1 + (w / \Delta)^2)}{\Delta}, & |w| \le \Delta, \\[1em]
+///   \dfrac{(n / w)(\Delta / w)}{1 + (\Delta / w)^2}, & |w| > \Delta.
+/// \end{cases}
+/// ```
+///
+/// When $|w| > \Delta$ and $n / w$ overflows, computes $(n (\Delta / w)) / w$ before dividing by
+/// $1 + (\Delta / w)^2$.
+pub(super) fn damped_quotient<T: RealField + Copy>(numerator: T, offset: T, scale: T) -> T {
+    if offset.abs() <= scale {
+        let ratio = offset / scale;
+        let damping = T::one() + ratio * ratio;
+        (numerator / damping) / scale
+    } else {
+        let inverse_ratio = scale / offset;
+        let damping = T::one() + inverse_ratio * inverse_ratio;
+        let quotient = numerator / offset;
+        let scaled = if quotient.is_finite() {
+            quotient * inverse_ratio
+        } else {
+            (numerator * inverse_ratio) / offset
+        };
+        scaled / damping
     }
 }
 
