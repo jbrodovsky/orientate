@@ -177,7 +177,7 @@ Run one with `cargo run -p orientate-examples --example patrol`. Add `-- --figur
 | Flag      | Default | Enables                                                  |
 | --------- | ------- | -------------------------------------------------------- |
 | `std`     | on      | `std` support and the platform's float math              |
-| `serde`   | off     | `Serialize` and `Deserialize` for `Waypoint`, `Trajectory`, `TrajectoryPoint`, `Setpoint`, `Mission` and `SwitchingRule`, without `std` |
+| `serde`   | off     | `Serialize` and `Deserialize` for `Waypoint`, `Trajectory`, `TrajectoryPoint`, `Setpoint`, `Mission`, `SwitchingRule` and the vehicle plain-data types (`VehicleState`, `Turn`, `CourseSetpoint`, `Pose2`, `DubinsWord`, `FormationOffset`, `LeaderState`, `FormationState`, `Engagement`, `AccelerationSetpoint`, `AugmentationBase`), without `std` |
 
 Without `std`, float math comes from `libm`, always on. There is deliberately no `alloc` feature.
 With `serde`, validated types are checked as they are read, exactly as their constructors check

@@ -29,8 +29,7 @@
 //!
 //! The sequencer is a [`Guidance`] law whose setpoint is its [`Progress`]: moving along a leg,
 //! holding at a waypoint, complete, or aborted. The law below it acts on that: a
-//! [`LinearSegment`](crate::LinearSegment) per leg for an arm, a path follower for a vehicle
-//! (v0.3).
+//! [`LinearSegment`](crate::LinearSegment) per leg for an arm, a path follower for a vehicle.
 //!
 //! # Examples
 //!
@@ -689,8 +688,9 @@ where
     ///
     /// # Errors
     ///
-    /// [`GuidanceError::NonFinite`] if `configuration` contains a NaN or $\pm\infty$. On `Err`
-    /// the sequencer is unchanged.
+    /// [`GuidanceError::NonFinite`] if `configuration` contains a NaN or $\pm\infty$, and
+    /// [`GuidanceError::InvalidParameter`] if `configuration` fails [`Configuration::is_valid`].
+    /// On `Err` the sequencer is unchanged.
     ///
     /// # Examples
     ///
@@ -1173,6 +1173,23 @@ mod tests {
             assert_eq!(stage.abort(&Vector2::new(f64::NAN, 0.0)), Err(GuidanceError::NonFinite));
             assert_eq!(stage, before);
         }
+    }
+
+    #[test]
+    fn abort_rejects_invalid_configuration_without_changing_sequencer() {
+        use estimate::manifold::so3::{Right, So3};
+        use nalgebra::{Quaternion, UnitQuaternion};
+
+        let mission =
+            Mission::<So3<f64, Right>, 2>::from_waypoints(&[Waypoint::new(So3::identity(), 0.1).unwrap()]).unwrap();
+        let mut sequencer = Sequencer::new(mission, SwitchingRule::AcceptanceRadius).unwrap();
+        sequencer.update(&So3::identity(), 0.1).unwrap();
+        let before = sequencer;
+
+        let stretched =
+            So3::<f64, Right>::from_unit_quaternion(UnitQuaternion::new_unchecked(Quaternion::new(2.0, 0.0, 0.0, 0.0)));
+        assert_eq!(sequencer.abort(&stretched), Err(GuidanceError::InvalidParameter));
+        assert_eq!(sequencer, before);
     }
 
     #[test]
