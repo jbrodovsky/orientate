@@ -377,27 +377,120 @@ fn scaled_to_unit_peak<T: RealField + Copy, const N: usize>(vector: &SVector<T, 
     }
 }
 
-/// Adds `gain * extra` to a PN `command` before any saturation, so that neither term is clamped
-/// while the other can still cancel it.
+/// Returns the unit vector along `vector`, or `Ok(None)` for the zero vector, without requiring
+/// the Euclidean norm of `vector` to be finite.
+fn unit_direction<T: RealField + Copy, const N: usize>(
+    vector: &SVector<T, N>,
+) -> Result<Option<SVector<T, N>>, GuidanceError> {
+    let peak = vector.amax();
+    if peak == T::zero() {
+        return Ok(None);
+    }
+    if !peak.is_finite() {
+        return Err(GuidanceError::NonFinite);
+    }
+    let scaled = vector.unscale(peak);
+    let scaled_norm = scaled.norm();
+    if !scaled_norm.is_finite() || scaled_norm == T::zero() {
+        return Err(GuidanceError::NonFinite);
+    }
+    let unit = scaled.unscale(scaled_norm);
+    finite_vector(&unit)?;
+    Ok(Some(unit))
+}
+
+/// Projects `vector` orthogonal to `unit_axis` in scaled form, returning `(projected, peak)`
+/// where the unscaled projection is `projected * peak`.
+fn project_orthogonal<T: RealField + Copy, const N: usize>(
+    vector: &SVector<T, N>,
+    unit_axis: &SVector<T, N>,
+) -> (SVector<T, N>, T) {
+    let peak = vector.amax();
+    if peak == T::zero() {
+        return (SVector::zeros(), T::zero());
+    }
+    let scaled = vector.unscale(peak);
+    let projected = scaled - unit_axis * scaled.dot(unit_axis);
+    let reorthogonalized = projected - unit_axis * projected.dot(unit_axis);
+    let tolerance = constant::<T>(8.0) * T::default_epsilon();
+    let projected_peak = projected.amax();
+    if projected_peak <= tolerance && reorthogonalized.amax() <= tolerance * projected_peak {
+        (SVector::zeros(), T::zero())
+    } else {
+        (reorthogonalized, peak)
+    }
+}
+
+/// Multiplies three non-negative factors, returning `None` if the product overflows.
+fn checked_product3<T: RealField + Copy>(first: T, second: T, third: T) -> Option<T> {
+    if first == T::zero() || second == T::zero() || third == T::zero() {
+        return Some(T::zero());
+    }
+    let (low, mid) = if first <= second {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    let (low, mid, high) = if mid <= third {
+        (low, mid, third)
+    } else if low <= third {
+        (low, third, mid)
+    } else {
+        (third, low, mid)
+    };
+    let partial = low * high;
+    if !partial.is_finite() {
+        return None;
+    }
+    let product = partial * mid;
+    product.is_finite().then_some(product)
+}
+
+/// Adds `gain * peak * projected` to a PN `command` before any saturation, so that neither term
+/// is clamped while the other can still cancel it.
 ///
 /// A term that overflows dominates the finite one, and the result is saturated along it. That
-/// direction is the direction of `extra`, so `gain` must be positive.
-fn augment<T: RealField + Copy, const N: usize>(
+/// direction is the direction of `projected`, so `gain` must be positive.
+fn augment_scaled<T: RealField + Copy, const N: usize>(
     command: SVector<T, N>,
-    extra: &SVector<T, N>,
+    projected: &SVector<T, N>,
+    peak: T,
     gain: T,
     max_acceleration: T,
 ) -> Result<SVector<T, N>, GuidanceError> {
-    let Some(term) = finite_or_none(extra.scale(gain)) else {
-        return saturate_direction(extra, max_acceleration);
+    let projected_peak = projected.amax();
+    if peak == T::zero() || projected_peak == T::zero() {
+        return Ok(command);
+    }
+    let direction = projected.unscale(projected_peak);
+    if let Some(factor) = checked_product3(peak, projected_peak, gain) {
+        let term = direction.scale(factor);
+        return finite_or_none(command + term).map_or_else(
+            || {
+                let half = constant::<T>(0.5);
+                saturate_direction(&(command * half + term * half), max_acceleration)
+            },
+            Ok,
+        );
+    }
+    let max_factor = peak.max(projected_peak).max(gain);
+    let remaining_product = if peak >= projected_peak && peak >= gain {
+        projected_peak * gain
+    } else if projected_peak >= gain {
+        peak * gain
+    } else {
+        peak * projected_peak
     };
-    finite_or_none(command + term).map_or_else(
-        || {
-            let half = constant::<T>(0.5);
-            saturate_direction(&(command * half + term * half), max_acceleration)
-        },
-        Ok,
-    )
+    if !remaining_product.is_finite() {
+        return saturate_direction(&direction, max_acceleration);
+    }
+    let scaled_command = command.unscale(max_factor);
+    let scaled_term = direction.scale(remaining_product);
+    let combined = finite_or_none(scaled_command + scaled_term).unwrap_or_else(|| {
+        let half = constant::<T>(0.5);
+        scaled_command * half + scaled_term * half
+    });
+    saturate_direction(&combined, max_acceleration)
 }
 
 /// Returns a vector of length `max_acceleration` along `direction`, or zero if `direction` is
@@ -914,22 +1007,33 @@ impl<T: RealField + Copy, const N: usize> Guidance for AugmentedProportionalNavi
         let max_acceleration = self.gains.max_acceleration;
         let command = match self.base {
             AugmentationBase::True => {
-                let target_normal = state.target_acceleration
-                    - kinematics.unit_los * state.target_acceleration.dot(&kinematics.unit_los);
+                let (target_projected, target_peak) =
+                    project_orthogonal(&state.target_acceleration, &kinematics.unit_los);
                 match true_pn_command(&kinematics, self.gains.navigation_constant) {
-                    Some(command) => augment(command, &target_normal, augmentation_gain, max_acceleration)?,
+                    Some(command) => augment_scaled(
+                        command,
+                        &target_projected,
+                        target_peak,
+                        augmentation_gain,
+                        max_acceleration,
+                    )?,
                     None => saturate_direction(&kinematics.los_normal_velocity, max_acceleration)?,
                 }
             }
             AugmentationBase::Pure => {
-                let Some((unit_velocity, _)) = normalize_with_norm(&state.pursuer.velocity)? else {
+                let Some(unit_velocity) = unit_direction(&state.pursuer.velocity)? else {
                     return Ok(AccelerationSetpoint::new(SVector::zeros()));
                 };
                 let velocity = &state.pursuer.velocity;
-                let target_normal =
-                    state.target_acceleration - unit_velocity * state.target_acceleration.dot(&unit_velocity);
+                let (target_projected, target_peak) = project_orthogonal(&state.target_acceleration, &unit_velocity);
                 match pure_pn_command(&kinematics, velocity, self.gains.navigation_constant) {
-                    Some(command) => augment(command, &target_normal, augmentation_gain, max_acceleration)?,
+                    Some(command) => augment_scaled(
+                        command,
+                        &target_projected,
+                        target_peak,
+                        augmentation_gain,
+                        max_acceleration,
+                    )?,
                     None => saturate_direction(&pure_pn_direction(&kinematics, velocity), max_acceleration)?,
                 }
             }
@@ -1086,9 +1190,14 @@ impl<T: RealField + Copy, const N: usize> Guidance for TerminalAngleGuidance<T, 
         let four = two + two;
 
         let unit_los = kinematics.unit_los;
-        let pursuer_speed = normalize_with_norm(&state.pursuer.velocity)?.map_or_else(T::zero, |(_, norm)| norm);
-        let target_velocity_normal = state.target.velocity - unit_los * state.target.velocity.dot(&unit_los);
-        let target_accel_normal = state.target_acceleration - unit_los * state.target_acceleration.dot(&unit_los);
+        let pursuer_peak = state.pursuer.velocity.amax();
+        let pursuer_scaled_norm = if pursuer_peak == T::zero() {
+            T::zero()
+        } else {
+            state.pursuer.velocity.unscale(pursuer_peak).norm()
+        };
+        let (target_velocity_projected, target_velocity_peak) = project_orthogonal(&state.target.velocity, &unit_los);
+        let (target_accel_projected, target_accel_peak) = project_orthogonal(&state.target_acceleration, &unit_los);
 
         let impact_dot = self.unit_impact.dot(&unit_los);
         let raw_impact_normal = self.unit_impact - unit_los * impact_dot;
@@ -1101,27 +1210,58 @@ impl<T: RealField + Copy, const N: usize> Guidance for TerminalAngleGuidance<T, 
             raw_impact_normal
         };
 
-        let bias_velocity = target_velocity_normal - impact_normal.scale(pursuer_speed);
+        let common_scale = target_velocity_peak.max(pursuer_peak);
+        let bias_scaled = if common_scale == T::zero() {
+            SVector::zeros()
+        } else {
+            target_velocity_projected.scale(target_velocity_peak / common_scale)
+                - impact_normal.scale((pursuer_peak / common_scale) * pursuer_scaled_norm)
+        };
+        let augment_accel = |base| {
+            augment_scaled(
+                base,
+                &target_accel_projected,
+                target_accel_peak,
+                three,
+                self.max_acceleration,
+            )
+        };
         let time_to_go = kinematics.range / kinematics.closing_speed;
         let pn_term = true_pn_command(&kinematics, four);
         let command = if time_to_go.is_finite() {
             // The direction the command tends to as the closing speed over range grows.
             let fallback = || {
-                // Both terms are shrunk so that their sum cannot overflow.
-                let quarter = T::one() / four;
-                let direction = kinematics.los_normal_velocity.scale(two * quarter) + bias_velocity.scale(quarter);
+                // Both terms are shrunk by `scale` so that their sum cannot overflow.
+                let scale = kinematics.los_normal_velocity.amax().max(common_scale);
+                let direction = if scale == T::zero() {
+                    SVector::zeros()
+                } else {
+                    kinematics.los_normal_velocity.unscale(scale).scale(two) + bias_scaled.scale(common_scale / scale)
+                };
                 if direction.amax() == T::zero() {
-                    let zero = SVector::zeros();
-                    augment(zero, &target_accel_normal, three, self.max_acceleration)
+                    augment_accel(SVector::zeros())
                 } else {
                     saturate_direction(&direction, self.max_acceleration)
                 }
             };
             match pn_term {
                 Some(pn_term) if time_to_go > T::zero() => {
-                    let bias_term = bias_velocity.scale(two / time_to_go);
-                    match finite_or_none(pn_term + bias_term) {
-                        Some(sum) => augment(sum, &target_accel_normal, three, self.max_acceleration)?,
+                    let bias_term = if bias_scaled.amax() == T::zero() {
+                        Some(SVector::zeros())
+                    } else {
+                        let ratio = common_scale / time_to_go;
+                        let bias_factor = if ratio.is_finite() {
+                            two * ratio
+                        } else {
+                            (common_scale * two) / time_to_go
+                        };
+                        bias_factor
+                            .is_finite()
+                            .then(|| finite_or_none(bias_scaled.scale(bias_factor)))
+                            .flatten()
+                    };
+                    match bias_term.and_then(|term| finite_or_none(pn_term + term)) {
+                        Some(sum) => augment_accel(sum)?,
                         None => fallback()?,
                     }
                 }
@@ -1129,7 +1269,7 @@ impl<T: RealField + Copy, const N: usize> Guidance for TerminalAngleGuidance<T, 
             }
         } else {
             match pn_term {
-                Some(pn_term) => augment(pn_term, &target_accel_normal, three, self.max_acceleration)?,
+                Some(pn_term) => augment_accel(pn_term)?,
                 None => saturate_direction(&kinematics.los_normal_velocity, self.max_acceleration)?,
             }
         };
