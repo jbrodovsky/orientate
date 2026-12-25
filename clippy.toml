@@ -7,7 +7,8 @@ msrv = "1.100"
 
 # `arithmetic_side_effects` is for integer overflow and for operators that can panic. Float
 # scalars (generic `T: RealField`) and unit rotations (`nalgebra::Unit`) cannot do either, and
-# `nalgebra::Matrix` operators only panic on mismatched `Dyn` shapes, which guidance laws check
-# up front and report as `GuidanceError::DimensionMismatch`. Without these entries every equation would need checked_*
-# calls, which is against the core thesis. Name a generic scalar parameter `T` so this applies.
+# `nalgebra::Matrix` operators only panic on mismatched `Dyn` shapes, which `orientate` avoids
+# by using statically sized `SVector`/`OVector` (`DimName`) types so shape mismatches fail at
+# compile time. Without these entries every equation would need checked_* calls, which is against
+# the core thesis. Name a generic scalar parameter `T` so this applies.
 arithmetic-side-effects-allowed = ["nalgebra::Matrix", "nalgebra::Unit", "T"]

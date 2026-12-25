@@ -8,13 +8,10 @@
 //! ```
 //!
 //! - [`PureProportionalNavigation`]: acceleration normal to the pursuer's velocity
-//!   ([#17](https://github.com/jbrodovsky/orientate/issues/17))
 //! - [`TrueProportionalNavigation`]: acceleration normal to the line of sight
-//!   ([#17](https://github.com/jbrodovsky/orientate/issues/17))
 //! - [`AugmentedProportionalNavigation`]: adds the target's acceleration for a maneuvering
-//!   target, over either true or pure PN ([#18](https://github.com/jbrodovsky/orientate/issues/18))
+//!   target, over either true or pure PN
 //! - [`TerminalAngleGuidance`]: optimal guidance that also meets a terminal approach direction
-//!   ([#27](https://github.com/jbrodovsky/orientate/issues/27))
 //!
 //! # Examples
 //!
@@ -37,8 +34,6 @@
 //! # Ok::<(), GuidanceError>(())
 //! ```
 
-// Law implementations replace the former placeholder scaffolding.
-
 use core::marker::PhantomData;
 
 use nalgebra::{ComplexField, RealField, SVector};
@@ -53,8 +48,6 @@ use crate::{Guidance, GuidanceError};
 /// Plain data, like [`VehicleState`]: the fields are public and nothing is checked until a law
 /// reads it. All three vectors are in the same frame. Set `target_acceleration` to zero when the
 /// target is not maneuvering or its acceleration is not estimated.
-///
-/// Provisional: the final state type for the homing laws is still to be designed.
 ///
 /// # Examples
 ///
@@ -143,7 +136,7 @@ impl<T: RealField + Copy, const N: usize> Engagement<T, N> {
 
 /// An acceleration command, what a homing law outputs.
 ///
-/// Plain data, in the frame of the [`Engagement`]. Provisional, like the laws that return it.
+/// Plain data, in the frame of the [`Engagement`].
 ///
 /// # Examples
 ///
@@ -206,7 +199,7 @@ impl<T: RealField + Copy, const N: usize> AccelerationSetpoint<T, N> {
     }
 }
 
-/// The gains shared by the PN placeholders, checked once.
+/// The gains shared by the proportional navigation laws, checked once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct NavigationGains<T: RealField + Copy> {
     navigation_constant: T,
@@ -444,7 +437,7 @@ fn orthogonal_unit<T: RealField + Copy, const N: usize>(axis: &SVector<T, N>) ->
     }
 }
 
-/// Pure proportional navigation ([#17](https://github.com/jbrodovsky/orientate/issues/17)).
+/// Pure proportional navigation.
 ///
 /// Commands an acceleration normal to the pursuer's velocity $v_P$, proportional to the
 /// line-of-sight rotation rate and saturated in norm at $a_{\max}$:
@@ -575,7 +568,7 @@ impl<T: RealField + Copy, const N: usize> Guidance for PureProportionalNavigatio
     fn reset(&mut self) {}
 }
 
-/// True proportional navigation ([#17](https://github.com/jbrodovsky/orientate/issues/17)).
+/// True proportional navigation.
 ///
 /// Commands an acceleration normal to the line of sight, proportional to the closing speed $V_c$
 /// and the line-of-sight rate $\dot{\hat{u}}$, saturated in norm at $a_{\max}$:
@@ -722,8 +715,6 @@ pub enum AugmentationBase {
 }
 
 /// Augmented proportional navigation for a maneuvering target.
-///
-/// Tracked in [#18](https://github.com/jbrodovsky/orientate/issues/18).
 ///
 /// Adds half the navigation constant times the target's normal acceleration to either true PN
 /// ([`AugmentationBase::True`], the default) or pure PN ([`AugmentationBase::Pure`]), saturated
@@ -941,8 +932,6 @@ impl<T: RealField + Copy, const N: usize> Guidance for AugmentedProportionalNavi
 }
 
 /// Optimal guidance with a terminal-angle constraint.
-///
-/// Tracked in [#27](https://github.com/jbrodovsky/orientate/issues/27).
 ///
 /// Uses closed-form energy-optimal impact-angle control guidance (Ryoo, Cho and Tahk, 2005) to
 /// intercept the target while aligning the terminal velocity along `impact_direction`, saturated

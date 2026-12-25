@@ -35,13 +35,19 @@
 //!
 //! - `std` (default): the platform's float math. Without it the crate is `no_std` and uses
 //!   `libm`.
-//! - `serde`: `Serialize` and `Deserialize` for [`Waypoint`], [`Trajectory`],
-//!   [`TrajectoryPoint`], [`Setpoint`], [`Mission`] and [`SwitchingRule`], with or without
-//!   `std`, for any configuration implementing `serde`. A waypoint, trajectory or mission is
-//!   checked as it is read, exactly as its constructor checks it, and a configuration that fails
-//!   [`Configuration::is_valid`] is refused, so data off a link can't break an invariant. An
-//!   unknown field is an error, so a misspelled optional field can't silently take its default.
-//!   With `serde_json`, turn on its `float_roundtrip` feature to read floats back bit for bit.
+//! - `serde`: `Serialize` and `Deserialize` for the core contracts ([`Waypoint`], [`Trajectory`],
+//!   [`TrajectoryPoint`], [`Setpoint`], [`Mission`], [`SwitchingRule`]) and the vehicle
+//!   plain-data types ([`vehicle::VehicleState`], [`vehicle::Turn`],
+//!   [`vehicle::path::CourseSetpoint`], [`vehicle::dubins::Pose2`],
+//!   [`vehicle::dubins::DubinsWord`], [`vehicle::formation::FormationOffset`],
+//!   [`vehicle::formation::LeaderState`], [`vehicle::formation::FormationState`],
+//!   [`vehicle::pronav::Engagement`], [`vehicle::pronav::AccelerationSetpoint`],
+//!   [`vehicle::pronav::AugmentationBase`]), with or without `std`, for any configuration
+//!   implementing `serde`. A waypoint, trajectory or mission is checked as it is read, exactly as
+//!   its constructor checks it, and a configuration that fails [`Configuration::is_valid`] is
+//!   refused, so data off a link can't break an invariant. An unknown field is an error, so a
+//!   misspelled optional field can't silently take its default. With `serde_json`, turn on its
+//!   `float_roundtrip` feature to read floats back bit for bit.
 //!
 //! # Examples
 //!
