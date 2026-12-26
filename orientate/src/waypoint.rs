@@ -1,7 +1,8 @@
 //! Waypoints in any [`Configuration`] space.
 //!
 //! A [`Waypoint`] is a configuration $q_i$ to reach, with an acceptance radius $R > 0$, an
-//! optional speed toward it and an optional hold time once there. The configuration is whatever
+//! optional speed toward it (applied by the caller, never by a law here; see
+//! [`Waypoint::speed`]) and an optional hold time once there. The configuration is whatever
 //! the caller's space is: a local NED or ENU position (`Vector3`), a planar position
 //! (`Vector2`), the joint angles of a robot arm (`Vector6`), or an orientation
 //! ([`So3`](crate::configuration::So3), with $R$ in radians). Waypoints are uploaded by the
@@ -174,6 +175,15 @@ where
 
     /// The speed toward this waypoint, if one was set.
     ///
+    /// No law in this crate reads it: the [`Sequencer`](crate::Sequencer) passes the waypoint
+    /// through in [`Progress::Moving`](crate::Progress::Moving), the limited segments take their
+    /// own per-axis limits, and the vehicle laws return a course only. The speed is the caller's
+    /// to apply, read from the progress of the leg ending here and turned into a segment limit or
+    /// a speed command (see the [`Sequencer`](crate::Sequencer) examples). It is a norm, not a
+    /// per-axis limit: for a vector configuration, $\lVert \dot{q} \rVert$ in configuration units
+    /// per second; for an orientation, $\lVert \dot{q} \rVert$ is the angular speed in rad/s
+    /// along the geodesic.
+    ///
     /// # Returns
     ///
     /// The speed $v > 0$ along the leg ending here, in configuration units per second, or `None`
@@ -299,9 +309,14 @@ where
 {
     /// Sets the speed toward the waypoint.
     ///
+    /// Stored and serialized, but no law in this crate reads it; the caller applies it from the
+    /// leg's [`Progress::Moving`](crate::Progress::Moving) (see [`Waypoint::speed`]).
+    ///
     /// # Arguments
     ///
-    /// * `speed` - The speed $v > 0$ along the leg, in configuration units per second.
+    /// * `speed` - The speed $v > 0$ along the leg, in configuration units per second: a norm
+    ///   $\lVert \dot{q} \rVert$ (rad/s along the geodesic for an orientation), not a per-axis
+    ///   limit.
     ///
     /// # Returns
     ///

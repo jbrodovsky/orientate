@@ -169,8 +169,8 @@ the three crates are meant to feel like one stack.
     law returns a `CourseSetpoint`, a course to steer and a course rate to feed forward (a
     lateral-acceleration autopilot commands $a = U \dot{\chi}_d$). The course rate limit is a
     separate filter, `CourseRateLimiter`, so a law's own state (the ILOS integral) can be reset
-    when the path changes while the limiter still smooths the jump in course. Decided by James,
-    2026-12-14.
+    when the path changes while the limiter still smooths the jump in course. Path following is
+    planar; see decision 34. Decided by James, 2026-12-14.
 25. **Loiter (#14).** A vehicle that can't stop holds by circling. A `Loiter` doesn't steer: a
     path-following law follows its `Orbit`, and the loiter is a `Guidance` law like
     `Sequencer`, reading the position and returning its `LoiterProgress` (time, turns, and
@@ -293,6 +293,18 @@ the three crates are meant to feel like one stack.
       types), leaving `So2`/`So3` wire serialization to `estimate`.
     - `estimate` becomes a public dependency of `orientate`, so `estimate` must reach 1.0 before
       `orientate` can. Decided by James, 2026-12-21.
+34. **Path following is planar, stated (#63).** Everything in `vehicle::path` is 2-D:
+    `Path::project` takes a `Vector2`, `PathState::new` takes a `VehicleState<T, 2>`, and a
+    `CourseSetpoint` is a single angle. That is by design, now stated where a new user looks
+    (README status, the `vehicle` and `vehicle::path` module docs, `VehicleState`): a signed
+    cross-track error and a course exist only in the plane, and horizontal path following is
+    planar on most vehicles. The intended pattern for a third axis is to project the position
+    and velocity onto the horizontal plane for the path law and command the remaining axis
+    separately, interpolating it between a leg's ends at `Line::along_track_fraction` or
+    following it with its own segment. `VehicleState<T, N>` stays generic only for the homing
+    laws in `pronav`, which work in any $N \ge 2$ dimensions. An $N$-dimensional line with a
+    cross-track vector rather than a signed scalar is not built; recorded here so the decision
+    is explicit if it is ever wanted. Decided 2026-12-26.
 
 ## Public dependencies (#28)
 
