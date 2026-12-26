@@ -14,6 +14,18 @@
 //! (east, north) it is the mathematical angle, counterclockwise from east. [`Turn::Positive`]
 //! turns the same way.
 //!
+//! Path following is **planar**: [`path`] laws read a two-dimensional position and velocity, so
+//! [`PathState::new`](path::PathState::new) takes a `VehicleState<T, 2>` and a [`Line`](path::Line)
+//! is a line in the plane. That is the usual case (a vehicle follows a horizontal path and
+//! commands altitude or depth separately), but it is a deliberate restriction, not an oversight:
+//! a signed cross-track error and a single course exist only in the plane (decision 34). For a
+//! vehicle with a third axis, project the position and velocity onto the horizontal plane for
+//! the path law, and command the remaining axis separately: along a leg, interpolate it between
+//! the leg's ends at [`Line::along_track_fraction`](path::Line::along_track_fraction), or follow
+//! it with its own segment. [`VehicleState`] itself is generic over the dimension because the
+//! homing laws in [`pronav`] work in any $N \ge 2$ dimensions; only `course()` and the path laws
+//! are planar.
+//!
 //! - [`dubins`]: shortest curvature-bounded Dubins paths between planar poses
 //! - [`formation`]: single-follower leader-tracking guidance for planar formations
 //! - [`path`]: paths, and the laws that follow them: LOS and ILOS, pure pursuit, vector field,
@@ -47,6 +59,12 @@ use nalgebra::{ComplexField, RealField, SVector};
 /// until a law reads it. Laws reject a NaN or $\pm\infty$ with
 /// [`GuidanceError::NonFinite`](crate::GuidanceError::NonFinite). The velocity is over the
 /// ground, so it includes any wind or current.
+///
+/// The dimension $N$ is generic because the homing laws in [`pronav`] work in any
+/// $N \ge 2$ dimensions. Path following is planar (see the [module docs](self)): a
+/// `VehicleState<T, 3>` has no `course()` and cannot make a
+/// [`PathState`](path::PathState); project its position and velocity onto the horizontal plane
+/// for a path law, and command the third axis separately.
 ///
 /// # Examples
 ///

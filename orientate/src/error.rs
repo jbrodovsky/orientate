@@ -53,6 +53,7 @@
 /// let full = GuidanceError::CapacityExceeded { capacity: 32 };
 /// assert_eq!(full.to_string(), "capacity of 32 exceeded");
 /// assert_eq!(GuidanceError::NonFinite.to_string(), "non-finite value encountered");
+/// assert_eq!(GuidanceError::ZeroLength.to_string(), "zero-length move");
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -63,6 +64,14 @@ pub enum GuidanceError {
     ///
     /// For example a non-positive time step, acceptance radius or duration.
     InvalidParameter,
+    /// A move of zero length: the start and goal coincide, so there is nothing to move along.
+    ///
+    /// The caller is already there, which is not a bad parameter: a segment built with per-axis
+    /// limits has no fastest duration when no axis moves, and a line through two coincident
+    /// points has no direction. Match this variant to hold the goal instead of treating the goal
+    /// as a new move; for an orientation, the coincidence is up to sign, since $q$ and $-q$ are
+    /// the same rotation (the displacement $q_f \boxminus q_0$ is zero either way).
+    ZeroLength,
     /// A fixed-capacity mission or trajectory is full.
     CapacityExceeded {
         /// The number of entries the storage holds.
@@ -75,6 +84,7 @@ impl core::fmt::Display for GuidanceError {
         match self {
             Self::NonFinite => write!(f, "non-finite value encountered"),
             Self::InvalidParameter => write!(f, "parameter is outside its valid range"),
+            Self::ZeroLength => write!(f, "zero-length move"),
             Self::CapacityExceeded { capacity } => write!(f, "capacity of {capacity} exceeded"),
         }
     }
@@ -87,9 +97,10 @@ mod tests {
     use super::GuidanceError;
     use core::error::Error;
 
-    const ALL: [GuidanceError; 3] = [
+    const ALL: [GuidanceError; 4] = [
         GuidanceError::NonFinite,
         GuidanceError::InvalidParameter,
+        GuidanceError::ZeroLength,
         GuidanceError::CapacityExceeded { capacity: 32 },
     ];
 

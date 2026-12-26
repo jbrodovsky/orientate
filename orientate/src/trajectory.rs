@@ -32,7 +32,7 @@ use crate::configuration::Tangent;
 use crate::reference::Reference;
 use crate::storage::FixedVec;
 use crate::time_scaling::constant;
-use crate::validate::{finite, finite_vector};
+use crate::validate::{finite, finite_vector, positive};
 use crate::{GuidanceError, Setpoint};
 
 /// One sample of a trajectory: a time and the setpoint at that time.
@@ -521,6 +521,14 @@ pub enum Interpolation {
 ///
 /// A quintic between two points at rest is the minimum-jerk profile.
 ///
+/// [`ViaPoints::new`] checks only that samples stay finite; it does not know any velocity or
+/// acceleration limit, so a replan from a moving state can silently exceed one. Use
+/// [`ViaPoints::with_limits`] to refuse that, or read
+/// [`peak_velocity`](ViaPoints::peak_velocity) and
+/// [`peak_acceleration`](ViaPoints::peak_acceleration) and lengthen the duration until the peaks
+/// fit: the two-point retarget from the current setpoint to the goal at rest, at a duration
+/// [`ViaPoints::with_limits`] accepts, is the limited way to change goal mid-move.
+///
 /// # Invariant
 ///
 /// The trajectory has at least one point, the reference times $t_k - t_0$ are strictly
@@ -671,6 +679,167 @@ impl<T: RealField + Copy, const N: usize, const CAP: usize> ViaPoints<SVector<T,
     /// ```
     pub const fn interpolation(&self) -> Interpolation {
         self.interpolation
+    }
+
+    /// Checks a trajectory against per-axis velocity and acceleration limits.
+    ///
+    /// As [`ViaPoints::new`], plus the limits: the peaks are the exact [`peak_velocity`](Self::peak_velocity) and
+    /// [`peak_acceleration`](Self::peak_acceleration): unlike [`ViaPoints::new`], which only
+    /// checks that samples stay finite, this refuses a trajectory whose motion exceeds a limit,
+    /// however short an interval its points were given. A replan from a moving state picks its
+    /// duration this way: build the two-point trajectory from the current setpoint to the goal at
+    /// rest, and lengthen (or shorten) the duration until this accepts it.
+    ///
+    /// # Arguments
+    ///
+    /// * `trajectory` - The points to pass through, at least one.
+    /// * `interpolation` - How to join consecutive points.
+    /// * `max_velocity` - The limit $v_{\max,j} > 0$ on each $|\dot{q}_j|$.
+    /// * `max_acceleration` - The limit $a_{\max,j} > 0$ on each $|\ddot{q}_j|$.
+    ///
+    /// # Returns
+    ///
+    /// The via points, if no axis exceeds its limit anywhere.
+    ///
+    /// # Errors
+    ///
+    /// As [`ViaPoints::new`], and [`GuidanceError::NonFinite`] if a limit contains a NaN or
+    /// $\pm\infty$, [`GuidanceError::InvalidParameter`] if a limit is not $> 0$ or if a peak
+    /// velocity or acceleration exceeds its limit.
+    ///
+    /// # Examples
+    ///
+    /// Retargeting from a moving start to a goal at rest: 1 s is too fast for a 1 m/s limit, 4 s
+    /// is not.
+    ///
+    /// ```
+    /// use nalgebra::Vector1;
+    /// use orientate::{GuidanceError, Interpolation, Reference, Setpoint, Trajectory, TrajectoryPoint, ViaPoints};
+    ///
+    /// fn retarget(duration: f64) -> Result<ViaPoints<nalgebra::Vector1<f64>, 4>, GuidanceError> {
+    ///     let moving = Setpoint::new(Vector1::new(0.0), Vector1::new(0.5), Vector1::zeros());
+    ///     let points = [
+    ///         TrajectoryPoint::new(0.0, moving),
+    ///         TrajectoryPoint::new(duration, Setpoint::hold(Vector1::new(2.0))),
+    ///     ];
+    ///     let trajectory = Trajectory::<Vector1<f64>, 4>::from_points(&points)?;
+    ///     let limits = Vector1::new(1.0);
+    ///     ViaPoints::with_limits(trajectory, Interpolation::Quintic, limits, limits)
+    /// }
+    ///
+    /// assert_eq!(retarget(1.0), Err(GuidanceError::InvalidParameter));
+    /// assert_eq!(retarget(4.0)?.duration(), 4.0);
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub fn with_limits(
+        trajectory: Trajectory<SVector<T, N>, CAP>,
+        interpolation: Interpolation,
+        max_velocity: SVector<T, N>,
+        max_acceleration: SVector<T, N>,
+    ) -> Result<Self, GuidanceError> {
+        for limit in max_velocity.iter().chain(max_acceleration.iter()) {
+            positive(*limit)?;
+        }
+        let via_points = Self::new(trajectory, interpolation)?;
+        let (peak_velocity, peak_acceleration) = via_points.peaks();
+        let within = peak_velocity
+            .iter()
+            .zip(max_velocity.iter())
+            .chain(peak_acceleration.iter().zip(max_acceleration.iter()))
+            .all(|(peak, limit)| peak <= limit);
+        if within {
+            Ok(via_points)
+        } else {
+            Err(GuidanceError::InvalidParameter)
+        }
+    }
+
+    /// The largest velocity magnitude each axis reaches.
+    ///
+    /// ```math
+    /// \max_t |\dot{q}_j(t)| \quad \text{over } t \in [0, T]
+    /// ```
+    ///
+    /// per axis $j$, exact for the piecewise polynomial: a velocity extremum on an interval sits
+    /// at an endpoint or where the acceleration vanishes, and the acceleration is monotonic
+    /// between the interval's jerk roots, so each such zero is bracketed and bisected. Outside
+    /// $[0, T]$ the reference holds at rest, so a single-point trajectory peaks at zero.
+    ///
+    /// # Returns
+    ///
+    /// The per-axis peak $|\dot{q}_j|$, to within the bisection's last bit.
+    ///
+    /// # Examples
+    ///
+    /// A rest-to-rest quintic over 1 m in 1 s peaks at the minimum-jerk rate $15/8$ m/s.
+    ///
+    /// ```
+    /// use nalgebra::Vector1;
+    /// use orientate::{GuidanceError, Interpolation, Setpoint, Trajectory, TrajectoryPoint, ViaPoints};
+    ///
+    /// let points = [
+    ///     TrajectoryPoint::new(0.0, Setpoint::hold(Vector1::new(0.0))),
+    ///     TrajectoryPoint::new(1.0, Setpoint::hold(Vector1::new(1.0))),
+    /// ];
+    /// let trajectory = Trajectory::<Vector1<f64>, 4>::from_points(&points)?;
+    /// let via_points = ViaPoints::new(trajectory, Interpolation::Quintic)?;
+    /// assert_eq!(via_points.peak_velocity(), Vector1::new(15.0 / 8.0));
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub fn peak_velocity(&self) -> SVector<T, N> {
+        self.peaks().0
+    }
+
+    /// The largest acceleration magnitude each axis reaches.
+    ///
+    /// ```math
+    /// \max_t |\ddot{q}_j(t)| \quad \text{over } t \in [0, T]
+    /// ```
+    ///
+    /// per axis $j$, exact for the piecewise polynomial: an acceleration extremum on an interval
+    /// sits at an endpoint or where the jerk vanishes, and those roots are the candidates
+    /// [`peak_velocity`](Self::peak_velocity) brackets its acceleration zeros between. Outside
+    /// $[0, T]$ the reference holds at rest, so a single-point trajectory peaks at zero.
+    ///
+    /// # Returns
+    ///
+    /// The per-axis peak $|\ddot{q}_j|$.
+    ///
+    /// # Examples
+    ///
+    /// A rest-to-rest quintic over 1 m in 1 s peaks at $10\sqrt{3}/3$ m/s².
+    ///
+    /// ```
+    /// use nalgebra::Vector1;
+    /// use orientate::{GuidanceError, Interpolation, Setpoint, Trajectory, TrajectoryPoint, ViaPoints};
+    ///
+    /// let points = [
+    ///     TrajectoryPoint::new(0.0, Setpoint::hold(Vector1::new(0.0))),
+    ///     TrajectoryPoint::new(1.0, Setpoint::hold(Vector1::new(1.0))),
+    /// ];
+    /// let trajectory = Trajectory::<Vector1<f64>, 4>::from_points(&points)?;
+    /// let via_points = ViaPoints::new(trajectory, Interpolation::Quintic)?;
+    /// let expected = Vector1::new(10.0 * 3.0_f64.sqrt() / 3.0);
+    /// assert!((via_points.peak_acceleration() - expected).amax() < 1e-12);
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub fn peak_acceleration(&self) -> SVector<T, N> {
+        self.peaks().1
+    }
+
+    /// Every interval's per-axis peaks, gathered by evaluating at each interval's candidate
+    /// times (and, at those times, every axis: a sample's other axes only ever pull their own
+    /// peaks toward values they truly reach).
+    fn peaks(&self) -> (SVector<T, N>, SVector<T, N>) {
+        let mut peak_velocity = SVector::zeros();
+        let mut peak_acceleration = SVector::zeros();
+        for interval in self.trajectory.points().windows(2) {
+            if let [start, end] = interval {
+                Polynomial::new(start, end, self.interpolation)
+                    .accumulate_peaks(&mut peak_velocity, &mut peak_acceleration);
+            }
+        }
+        (peak_velocity, peak_acceleration)
     }
 }
 
@@ -854,6 +1023,140 @@ impl<T: RealField + Copy, const N: usize> Polynomial<T, N> {
                 / self.step;
         Setpoint::new(position, velocity, acceleration)
     }
+
+    /// Folds this interval's peak velocity and acceleration magnitudes into the accumulators.
+    ///
+    /// Candidates per axis are $\tau \in \{0, 1\}$, the jerk roots in $(0, 1)$ (where the
+    /// acceleration is extremal) and the acceleration zeros between consecutive candidates
+    /// (where the velocity is extremal; the acceleration is monotonic there, so a sign change
+    /// brackets exactly one zero, bisected here).
+    fn accumulate_peaks(&self, peak_velocity: &mut SVector<T, N>, peak_acceleration: &mut SVector<T, N>) {
+        for (((cubic, quartic), quintic), start_acceleration) in self
+            .cubic
+            .iter()
+            .zip(self.quartic.iter())
+            .zip(self.quintic.iter())
+            .zip(self.start_acceleration.iter())
+        {
+            let (first_root, second_root) = jerk_roots(*cubic, *quartic, *quintic);
+            let partitions = [
+                T::zero(),
+                first_root.unwrap_or_else(T::one),
+                second_root.unwrap_or_else(T::one),
+                T::one(),
+            ];
+            for pair in partitions.windows(2) {
+                if let [low, high] = pair {
+                    for candidate in [*low, *high] {
+                        let sample = self.evaluate(candidate);
+                        *peak_velocity = peak_velocity.sup(&sample.velocity.abs());
+                        *peak_acceleration = peak_acceleration.sup(&sample.acceleration.abs());
+                    }
+                    let low_acceleration =
+                        acceleration_at(*start_acceleration, *cubic, *quartic, *quintic, self.step, *low);
+                    let high_acceleration =
+                        acceleration_at(*start_acceleration, *cubic, *quartic, *quintic, self.step, *high);
+                    if *low < *high && low_acceleration * high_acceleration < T::zero() {
+                        // Eighty halvings take any bracket past the scalar's precision; stop
+                        // once the midpoint stops moving.
+                        let (mut bracket_low, mut bracket_high) = (*low, *high);
+                        let mut bracket_low_acceleration = low_acceleration;
+                        let mut root = bracket_low;
+                        for _ in 0..80 {
+                            let middle = (bracket_low + bracket_high) * half::<T>();
+                            if middle == bracket_low || middle == bracket_high {
+                                root = middle;
+                                break;
+                            }
+                            let middle_acceleration =
+                                acceleration_at(*start_acceleration, *cubic, *quartic, *quintic, self.step, middle);
+                            if middle_acceleration == T::zero() {
+                                root = middle;
+                                break;
+                            }
+                            if (middle_acceleration > T::zero()) == (bracket_low_acceleration > T::zero()) {
+                                bracket_low = middle;
+                                bracket_low_acceleration = middle_acceleration;
+                            } else {
+                                bracket_high = middle;
+                            }
+                            root = (bracket_low + bracket_high) * half::<T>();
+                        }
+                        let sample = self.evaluate(root);
+                        *peak_velocity = peak_velocity.sup(&sample.velocity.abs());
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One axis's acceleration at $\tau$, in the form [`Polynomial::evaluate`] computes it.
+fn acceleration_at<T: RealField + Copy>(
+    start_acceleration: T,
+    cubic: T,
+    quartic: T,
+    quintic: T,
+    step: T,
+    normalized_time: T,
+) -> T {
+    start_acceleration
+        + (cubic * constant::<T>(6.0)
+            + (quartic * constant::<T>(12.0) + quintic * (constant::<T>(20.0) * normalized_time)) * normalized_time)
+            * normalized_time
+            / step
+            / step
+}
+
+/// The roots in $(0, 1)$ of the jerk of one axis, $6c_3 + 24c_4 \tau + 60c_5 \tau^2$, in order.
+///
+/// The coefficients are scaled by their largest magnitude first, so the discriminant cannot
+/// overflow; a double root is reported once (as both, which the caller tolerates).
+fn jerk_roots<T: RealField + Copy>(cubic: T, quartic: T, quintic: T) -> (Option<T>, Option<T>) {
+    let (quadratic, linear, constant_term) = (
+        quintic * constant::<T>(60.0),
+        quartic * constant::<T>(24.0),
+        cubic * constant::<T>(6.0),
+    );
+    let scale = quadratic.abs().max(linear.abs()).max(constant_term.abs());
+    if scale == T::zero() {
+        return (None, None);
+    }
+    let (quadratic, linear, constant_term) = (quadratic / scale, linear / scale, constant_term / scale);
+    let inside = |root: T| (root > T::zero() && root < T::one()).then_some(root);
+    if quadratic == T::zero() {
+        return if linear == T::zero() {
+            (None, None)
+        } else {
+            (inside(-constant_term / linear), None)
+        };
+    }
+    let discriminant = linear * linear - constant::<T>(4.0) * quadratic * constant_term;
+    if discriminant < T::zero() {
+        return (None, None);
+    }
+    // The stable form of the quadratic formula.
+    let root_displacement = discriminant.sqrt();
+    let quotient = if linear >= T::zero() {
+        -half::<T>() * (linear + root_displacement)
+    } else {
+        -half::<T>() * (linear - root_displacement)
+    };
+    if quotient == T::zero() {
+        return (inside(-linear / (quadratic + quadratic)), None);
+    }
+    let (first, second) = (quotient / quadratic, constant_term / quotient);
+    let (first, second) = if first <= second {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    (inside(first), inside(second))
+}
+
+/// Half, as a scalar.
+fn half<T: RealField + Copy>() -> T {
+    constant::<T>(0.5)
 }
 
 #[cfg(test)]
@@ -1231,6 +1534,89 @@ mod via_point_tests {
         let end = sampler.update(&(), 10.0).unwrap();
         assert!(sampler.is_complete());
         assert_eq!(end, Setpoint::hold(points()[3].setpoint.position));
+    }
+
+    #[test]
+    fn peaks_match_dense_sampling() {
+        for interpolation in [Interpolation::Cubic, Interpolation::Quintic] {
+            let via_points = via_points(interpolation);
+            let (mut dense_velocity, mut dense_acceleration) = (SVector::<f64, 2>::zeros(), SVector::<f64, 2>::zeros());
+            for index in 0..=10_000_u32 {
+                let sample = via_points
+                    .sample(via_points.duration() * f64::from(index) / 10_000.0)
+                    .unwrap();
+                dense_velocity = dense_velocity.sup(&sample.velocity.abs());
+                dense_acceleration = dense_acceleration.sup(&sample.acceleration.abs());
+            }
+            let (peak_velocity, peak_acceleration) = (via_points.peak_velocity(), via_points.peak_acceleration());
+            // The reported peak is never below a sampled value, and the grid misses the true peak
+            // by far less than it separates the two interpolations' peaks.
+            assert!((peak_velocity - dense_velocity).min() >= -1e-12, "{interpolation:?}");
+            assert!((peak_velocity - dense_velocity).amax() < 1e-4, "{interpolation:?}");
+            assert!(
+                (peak_acceleration - dense_acceleration).min() >= -1e-12,
+                "{interpolation:?}"
+            );
+            assert!(
+                (peak_acceleration - dense_acceleration).amax() < 1e-3,
+                "{interpolation:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn with_limits_refuses_a_retarget_that_is_too_fast() {
+        let moving = Setpoint::new(Vector2::new(0.0, 0.0), Vector2::new(0.5, 0.0), Vector2::zeros());
+        let limits = Vector2::new(1.0, 0.25);
+        let build = |duration: f64| {
+            let points = [
+                TrajectoryPoint::new(0.0, moving),
+                TrajectoryPoint::new(duration, Setpoint::hold(Vector2::new(2.0, 0.5))),
+            ];
+            ViaPoints::with_limits(
+                Trajectory::<SVector<f64, 2>, 2>::from_points(&points).unwrap(),
+                Interpolation::Quintic,
+                limits,
+                Vector2::repeat(1.0),
+            )
+        };
+        assert_eq!(build(1.0), Err(GuidanceError::InvalidParameter));
+        assert!(build(8.0).is_ok());
+        // A bad limit is refused whatever the motion.
+        let points = [
+            TrajectoryPoint::new(0.0, moving),
+            TrajectoryPoint::new(8.0, Setpoint::hold(Vector2::new(2.0, 0.5))),
+        ];
+        assert_eq!(
+            ViaPoints::with_limits(
+                Trajectory::<SVector<f64, 2>, 2>::from_points(&points).unwrap(),
+                Interpolation::Quintic,
+                Vector2::new(f64::NAN, 1.0),
+                limits
+            ),
+            Err(GuidanceError::NonFinite)
+        );
+        assert_eq!(
+            ViaPoints::with_limits(
+                Trajectory::<SVector<f64, 2>, 2>::from_points(&points).unwrap(),
+                Interpolation::Quintic,
+                Vector2::zeros(),
+                limits
+            ),
+            Err(GuidanceError::InvalidParameter)
+        );
+    }
+
+    #[test]
+    fn a_single_point_peaks_at_rest() {
+        let samples = [point(3.0, [1.0, 2.0], [5.0, -5.0], [7.0, 7.0])];
+        let single = ViaPoints::new(
+            Trajectory::<SVector<f64, 2>, 2>::from_points(&samples).unwrap(),
+            Interpolation::Quintic,
+        )
+        .unwrap();
+        assert_eq!(single.peak_velocity(), SVector::<f64, 2>::zeros());
+        assert_eq!(single.peak_acceleration(), SVector::<f64, 2>::zeros());
     }
 
     #[test]

@@ -524,6 +524,36 @@ where
 /// }
 /// # Ok::<(), GuidanceError>(())
 /// ```
+///
+/// A waypoint's [`speed`](Waypoint::speed) is the caller's to apply: no law here reads it. Read
+/// it from the moving progress and turn it into a limit on the leg's segment. The speed is a
+/// norm $\lVert \dot{q} \rVert$ along the leg (for an orientation, rad/s along the geodesic), so
+/// on a leg with displacement $\Delta q$ the per-axis limits it implies are
+/// $v |\Delta q_j| / \lVert \Delta q \rVert$; on this axis-aligned leg that is just $v$ on the
+/// moving axis:
+///
+/// ```
+/// use nalgebra::Vector2;
+/// use orientate::{
+///     Guidance, GuidanceError, LinearSegment, Mission, Progress, Reference, Sequencer, SwitchingRule, Waypoint,
+/// };
+///
+/// let waypoint = Waypoint::builder(Vector2::new(10.0, 0.0), 0.01).speed(2.0).build()?;
+/// let mission = Mission::<Vector2<f64>, 4>::from_waypoints(&[waypoint])?;
+/// let mut sequencer = Sequencer::new(mission, SwitchingRule::AcceptanceRadius)?;
+/// if let Progress::Moving { start, waypoint, .. } = sequencer.update(&Vector2::zeros(), 0.01)? {
+///     let speed_limit = waypoint.speed().ok_or(GuidanceError::InvalidParameter)?;
+///     let segment = LinearSegment::trapezoidal(
+///         start,
+///         *waypoint.configuration(),
+///         Vector2::repeat(speed_limit),
+///         Vector2::repeat(1.0),
+///     )?;
+///     // Cruising, the configuration-space speed is the waypoint's speed.
+///     assert_eq!(segment.sample(3.5)?.velocity.norm(), speed_limit);
+/// }
+/// # Ok::<(), GuidanceError>(())
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sequencer<C: Configuration, const CAP: usize>
 where
