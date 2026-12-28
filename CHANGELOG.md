@@ -8,6 +8,26 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- `GuidanceError::ZeroLength` (#62): a limited segment whose ends coincide, and a `Line` through
+  two coincident points, now report "already there" instead of the same `InvalidParameter` as a
+  bad limit, so a repeated goal can be told apart from a bad parameter.
+- `ViaPoints::peak_velocity`, `ViaPoints::peak_acceleration` and `ViaPoints::with_limits` (#61):
+  the exact per-axis peaks of a via-points reference, and a constructor that refuses a trajectory
+  exceeding per-axis limits, which is the limited way to retarget from a moving state.
+- `Line::along_track_fraction` (#63): the fraction of a leg covered at a position, for
+  interpolating a third axis between a leg's ends.
+
+### Changed
+
+- Path following is stated to be planar in the README, the `vehicle` module docs and design
+  decision 24 (#63, new decision 34), with the project-the-third-axis pattern documented;
+  `VehicleState<T, N>` is noted as generic for the homing laws.
+- `Waypoint::speed` is documented as caller-consumed (#60): no law reads it, the `Sequencer`
+  passes it through in `Progress::Moving`, and it is a norm along the leg (rad/s along the
+  geodesic for an orientation), with a worked example on `Sequencer`.
+
 ### Fixed
 
 - `DubinsPath` no longer returns a full circle for identical or near-identical poses (#76).

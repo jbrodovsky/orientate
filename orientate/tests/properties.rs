@@ -414,7 +414,7 @@ proptest! {
                 Ok(check) => check?,
                 Err(error) => prop_assert!(matches!(
                     error,
-                    GuidanceError::NonFinite | GuidanceError::InvalidParameter
+                    GuidanceError::NonFinite | GuidanceError::InvalidParameter | GuidanceError::ZeroLength
                 )),
             }
         }
@@ -645,7 +645,7 @@ proptest! {
                 }
                 Err(error) => prop_assert!(matches!(
                     error,
-                    GuidanceError::NonFinite | GuidanceError::InvalidParameter
+                    GuidanceError::NonFinite | GuidanceError::InvalidParameter | GuidanceError::ZeroLength
                 )),
             }
         }

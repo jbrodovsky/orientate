@@ -13,6 +13,15 @@
 //! never the path itself: a [`Line`], an [`Orbit`], or a curve of the caller's own that
 //! implements [`Path`].
 //!
+//! Everything here is planar: [`Path::project`] takes a `Vector2`, [`PathState::new`] takes a
+//! `VehicleState<T, 2>`, and a [`CourseSetpoint`] is a single angle, because a signed
+//! cross-track error exists only in the plane. A vehicle with a third axis (altitude, depth)
+//! projects its position and velocity onto the horizontal plane for the path law and commands
+//! the remaining axis separately: along a [`Line`], interpolate that axis between the leg's
+//! ends at [`Line::along_track_fraction`], or follow it with its own segment. A straight-line
+//! following law in $N$ dimensions, with a cross-track vector rather than a signed scalar, is
+//! deliberately not built (docs/design.md, decision 34).
+//!
 //! Every law returns a [`CourseSetpoint`]: a course $\chi_d$ to steer, and a course rate
 //! $\dot{\chi}_d$ to feed forward. With the path course $\chi_p$, the path course rate
 //! $\dot{\chi}_p$ and the cross-track rate $\dot{e}$ from the [`PathState`]:
@@ -646,8 +655,8 @@ impl<T: RealField + Copy> Line<T> {
     /// # Errors
     ///
     /// [`GuidanceError::NonFinite`] if either point contains a NaN or $\pm\infty$, and
-    /// [`GuidanceError::InvalidParameter`] if the points coincide, since then the line has no
-    /// direction.
+    /// [`GuidanceError::ZeroLength`] if the points coincide, since then the line has no direction:
+    /// a leg whose ends coincide is already there, not a bad parameter.
     ///
     /// # Examples
     ///
@@ -657,7 +666,7 @@ impl<T: RealField + Copy> Line<T> {
     /// use orientate::vehicle::path::Line;
     ///
     /// let point = Vector2::new(1.0, 1.0);
-    /// assert_eq!(Line::new(point, point), Err(GuidanceError::InvalidParameter));
+    /// assert_eq!(Line::new(point, point), Err(GuidanceError::ZeroLength));
     /// ```
     pub fn new(start: Vector2<T>, end: Vector2<T>) -> Result<Self, GuidanceError> {
         finite_vector(&start)?;
@@ -669,6 +678,9 @@ impl<T: RealField + Copy> Line<T> {
             let two = T::one() + T::one();
             end.unscale(two) - start.unscale(two)
         };
+        if direction == Vector2::zeros() {
+            return Err(GuidanceError::ZeroLength);
+        }
         Ok(Self {
             start,
             end,
@@ -737,6 +749,78 @@ impl<T: RealField + Copy> Line<T> {
     /// ```
     pub const fn tangent(&self) -> &Vector2<T> {
         &self.tangent
+    }
+
+    /// The fraction of the leg covered at a position, along the direction of travel.
+    ///
+    /// ```math
+    /// s = \frac{(p - p_s) \cdot \hat{t}}{\lVert p_e - p_s \rVert}
+    /// ```
+    ///
+    /// Zero at `start`, one at `end`, negative behind `start` and past one beyond `end`: the
+    /// projection is onto the infinite line, not clamped to the leg. This is the hook for a
+    /// vehicle with a third axis (see the [module docs](self)): follow the line in the plane,
+    /// and interpolate the remaining axis between the leg's ends at this fraction,
+    /// $a_s + s \left( a_e - a_s \right)$.
+    ///
+    /// # Arguments
+    ///
+    /// * `position` - The position $p$ to measure along the line.
+    ///
+    /// # Returns
+    ///
+    /// The fraction $s$ of the leg from `start` to `end` covered by projecting $p$ onto the
+    /// line.
+    ///
+    /// # Errors
+    ///
+    /// [`GuidanceError::NonFinite`] if `position` contains a NaN or $\pm\infty$, or if the
+    /// fraction overflows.
+    ///
+    /// # Examples
+    ///
+    /// A 3-D leg whose horizontal part runs along the first axis from 0 to 10, climbing from
+    /// 0 to 100 on the third axis: halfway along the plane, climb halfway too.
+    ///
+    /// ```
+    /// use nalgebra::Vector2;
+    /// use orientate::GuidanceError;
+    /// use orientate::vehicle::path::Line;
+    ///
+    /// let line = Line::new(Vector2::new(0.0, 0.0), Vector2::new(10.0, 0.0))?;
+    /// let fraction = line.along_track_fraction(&Vector2::new(5.0, 40.0))?;
+    /// assert_eq!(fraction, 0.5);
+    /// assert_eq!(0.0 + fraction * (100.0 - 0.0), 50.0);
+    /// assert_eq!(line.along_track_fraction(&Vector2::new(15.0, 0.0))?, 1.5);
+    /// # Ok::<(), GuidanceError>(())
+    /// ```
+    pub fn along_track_fraction(&self, position: &Vector2<T>) -> Result<T, GuidanceError> {
+        finite_vector(position)?;
+        // Each difference is halved if it would overflow, carrying the factor along, so the
+        // fraction is a ratio of two finite scaled quantities even when the leg (or the offset)
+        // spans the whole float range.
+        let two = T::one() + T::one();
+        let (displacement, displacement_factor) = {
+            let difference = self.end - self.start;
+            if difference.iter().all(ComplexField::is_finite) {
+                (difference, T::one())
+            } else {
+                (self.end.unscale(two) - self.start.unscale(two), two)
+            }
+        };
+        let (offset, offset_factor) = {
+            let difference = position - self.start;
+            if difference.iter().all(ComplexField::is_finite) {
+                (difference, T::one())
+            } else {
+                (position.unscale(two) - self.start.unscale(two), two)
+            }
+        };
+        // By the largest component first, so the length cannot overflow.
+        let scale = displacement.amax();
+        let length = displacement.unscale(scale).norm() * scale;
+        finite(length)?;
+        finite(offset.dot(&self.tangent) / length * offset_factor / displacement_factor)
     }
 }
 
@@ -2151,6 +2235,19 @@ mod tests {
             line.project(&Vector2::new(f64::NAN, 0.0)),
             Err(GuidanceError::NonFinite)
         );
+        // Coincident ends have no direction, and are told apart from a bad parameter.
+        let here = Vector2::new(1.0, 1.0);
+        assert_eq!(Line::new(here, here), Err(GuidanceError::ZeroLength));
+        // The along-track fraction is unclamped and survives an overflowing direction.
+        assert_eq!(line.along_track_fraction(&Vector2::new(1.0, 1.0)), Ok(0.0));
+        assert_eq!(line.along_track_fraction(&Vector2::new(1.0, 5.0)), Ok(1.0));
+        assert_eq!(line.along_track_fraction(&Vector2::new(9.0, 9.0)), Ok(2.0));
+        assert_eq!(line.along_track_fraction(&Vector2::new(1.0, -3.0)), Ok(-1.0));
+        assert_eq!(
+            line.along_track_fraction(&Vector2::new(f64::NAN, 0.0)),
+            Err(GuidanceError::NonFinite)
+        );
+        assert_eq!(wide.along_track_fraction(&Vector2::new(0.0, 0.0)), Ok(0.5));
         // A projection that overflows is refused.
         assert_eq!(wide.project(&Vector2::new(1e308, 0.0)), Err(GuidanceError::NonFinite));
         let diagonal = Line::new(Vector2::new(-1e308, -1e308), Vector2::new(0.0, 0.0)).unwrap();

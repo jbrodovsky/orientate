@@ -20,11 +20,12 @@
 Guidance in Rust, written the way the math is written: waypoints, trajectories and guidance laws
 that don't care what the state is.
 
-> **Status:** v0.4.1 is on [crates.io](https://crates.io/crates/orientate). The core builds for desktop and bare-metal targets and generates trajectories in $N$
+> **Status:** v0.5.0 is on [crates.io](https://crates.io/crates/orientate). The core builds for desktop and bare-metal targets and generates trajectories in $N$
 > dimensions and on $SO(2)$/$SO(3)$: straight-line and orientation segments with per-axis limits,
 > cubic and quintic via points, the sampler that plays them back, and waypoint sequencing,
-> verified on a 2-link arm sim. Vehicles follow lines and orbits by LOS, ILOS, pure pursuit or
-> vector field, loiter for a time or a number of turns, follow shortest Dubins paths, and track a
+> verified on a 2-link arm sim. Vehicles follow planar lines and orbits by LOS, ILOS, pure pursuit or
+> vector field (project a 3-D state onto the horizontal plane for the path law and command the
+> third axis separately; see the `vehicle` module docs), loiter for a time or a number of turns, follow shortest Dubins paths, and track a
 > leader in formation, verified on a unicycle sim with wind and current. Homing laws (pure, true
 > and augmented PN, plus energy-optimal terminal-angle guidance) are verified in 2D and 3D against
 > maneuvering targets. See the [roadmap](#roadmap).

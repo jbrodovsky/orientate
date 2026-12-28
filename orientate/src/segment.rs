@@ -330,10 +330,11 @@ where
     ///
     /// # Errors
     ///
-    /// [`GuidanceError::NonFinite`] if any input contains a NaN or $\pm\infty$, and
-    /// [`GuidanceError::InvalidParameter`] if a limit is not $> 0$, if $q_0 = q_f$ (no axis
-    /// moves, so there is no fastest duration), or if the duration is out of range (see
-    /// [`MinimumJerk::with_limits`]).
+    /// [`GuidanceError::NonFinite`] if any input contains a NaN or $\pm\infty$,
+    /// [`GuidanceError::InvalidParameter`] if a limit is not $> 0$ or if the duration is out of
+    /// range (see [`MinimumJerk::with_limits`]), and [`GuidanceError::ZeroLength`] if
+    /// $q_0 = q_f$ (no axis moves, so there is no fastest duration): the caller is already at the
+    /// goal, so hold it rather than treating the goal as a bad parameter.
     ///
     /// # Examples
     ///
@@ -391,10 +392,11 @@ where
     ///
     /// # Errors
     ///
-    /// [`GuidanceError::NonFinite`] if any input contains a NaN or $\pm\infty$, and
-    /// [`GuidanceError::InvalidParameter`] if a limit is not $> 0$, if $q_0 = q_f$ (no axis
-    /// moves, so there is no fastest duration), or if the duration is out of range (see
-    /// [`Trapezoidal::new`]).
+    /// [`GuidanceError::NonFinite`] if any input contains a NaN or $\pm\infty$,
+    /// [`GuidanceError::InvalidParameter`] if a limit is not $> 0$ or if the duration is out of
+    /// range (see [`Trapezoidal::new`]), and [`GuidanceError::ZeroLength`] if $q_0 = q_f$ (no axis
+    /// moves, so there is no fastest duration): the caller is already at the goal, so hold it
+    /// rather than treating the goal as a bad parameter.
     ///
     /// # Examples
     ///
@@ -411,6 +413,12 @@ where
     /// )?;
     /// assert_eq!(segment.duration(), 3.0);
     /// assert_eq!(segment.sample(1.5)?.velocity, Vector2::new(1.0, 0.0));
+    /// // Already at the goal: a repeated command, told apart from a bad limit.
+    /// let here = Vector2::new(1.0, 1.0);
+    /// assert_eq!(
+    ///     LinearSegment::trapezoidal(here, here, Vector2::repeat(1.0), Vector2::repeat(1.0)),
+    ///     Err(GuidanceError::ZeroLength),
+    /// );
     /// # Ok::<(), GuidanceError>(())
     /// ```
     pub fn trapezoidal(
@@ -507,7 +515,8 @@ where
             }));
         }
     }
-    let (max_path_rate, max_path_acceleration) = limits.ok_or(GuidanceError::InvalidParameter)?;
+    // No axis moves: the caller is already at the goal, however the limits looked.
+    let (max_path_rate, max_path_acceleration) = limits.ok_or(GuidanceError::ZeroLength)?;
     if !(max_path_rate.is_finite() && max_path_acceleration.is_finite()) {
         return Err(GuidanceError::InvalidParameter);
     }
@@ -683,7 +692,7 @@ mod tests {
             ),
             (
                 LinearSegment::trapezoidal(goal, goal, limits, limits).map(|_| ()),
-                GuidanceError::InvalidParameter,
+                GuidanceError::ZeroLength,
             ),
             (
                 LinearSegment::minimum_jerk_with_limits(origin, goal, Vector2::new(1.0, -1.0), limits).map(|_| ()),
@@ -704,6 +713,29 @@ mod tests {
         for (result, expected) in cases {
             assert_eq!(result, Err(expected));
         }
+    }
+
+    #[test]
+    fn zero_length_is_distinct_from_a_bad_limit() {
+        let here = Vector2::new(1.0, 1.0);
+        let limits = Vector2::repeat(1.0);
+        assert_eq!(
+            LinearSegment::trapezoidal(here, here, limits, limits),
+            Err(GuidanceError::ZeroLength)
+        );
+        assert_eq!(
+            LinearSegment::minimum_jerk_with_limits(here, here, limits, limits),
+            Err(GuidanceError::ZeroLength)
+        );
+        // A bad limit is still a bad limit, even with nothing to move.
+        assert_eq!(
+            LinearSegment::trapezoidal(here, here, Vector2::new(1.0, 0.0), limits),
+            Err(GuidanceError::InvalidParameter)
+        );
+        assert_eq!(
+            LinearSegment::trapezoidal(here, here, Vector2::new(f64::NAN, 1.0), limits),
+            Err(GuidanceError::NonFinite)
+        );
     }
 
     #[test]
@@ -919,11 +951,11 @@ mod slerp_tests {
             let limits = Vector3::repeat(1.0);
             assert_eq!(
                 LinearSegment::trapezoidal(start(), goal, limits, limits),
-                Err(GuidanceError::InvalidParameter)
+                Err(GuidanceError::ZeroLength)
             );
             assert_eq!(
                 LinearSegment::minimum_jerk_with_limits(start(), goal, limits, limits),
-                Err(GuidanceError::InvalidParameter)
+                Err(GuidanceError::ZeroLength)
             );
         }
     }
