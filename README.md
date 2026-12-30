@@ -231,6 +231,26 @@ mkdocs.yml           docs site config
 Preview the docs with `just serve`, which runs
 `uvx --with-requirements docs/requirements.txt mkdocs serve --strict`.
 
+## Running the full CI locally
+
+To use or change `orientate`, [Rust](https://rustup.rs) is enough: `cargo build` and `cargo test`
+need nothing else. The tools below are optional. With all of them, `just ci` runs every job of
+[`ci.yml`](.github/workflows/ci.yml) on your computer, the embedded ones included, and each recipe
+also runs alone.
+
+| Tool | Recipes that need it | Install |
+|---|---|---|
+| [just](https://github.com/casey/just) | all of them | `cargo install just` |
+| [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) | `just deny`, `just audit` | `cargo install cargo-deny` |
+| [cargo-tarpaulin](https://github.com/xd009642/tarpaulin) | `just coverage` | `cargo install cargo-tarpaulin` |
+| [uv](https://docs.astral.sh/uv/) | `just user-guide`, `just serve` | from its site |
+| GNU `size` | `just bare-metal`, for the size of the firmware | `sudo apt install binutils` |
+| [QEMU](https://www.qemu.org) | `just qemu`: the patrol firmware on an emulated Cortex-M4F | `sudo apt install --no-install-recommends qemu-system-arm` |
+
+The ARM builds need nothing more: [`rust-toolchain.toml`](rust-toolchain.toml) adds the
+`thumbv7em-none-eabihf` target with the first `cargo` command, and Rust's own linker links for it,
+so there is no `arm-none-eabi-gcc` to install.
+
 ## Contributing
 
 Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, the code rules and
